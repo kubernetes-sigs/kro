@@ -83,12 +83,10 @@ type ControllerConfig struct {
 	AllowCRDDeletion  bool
 	ReconcileConfig   ctrlinstance.ReconcileConfig
 	MaxGraphRevisions int
-	LogWriter         io.Writer
-	// WatchUser, when set, runs the watch managers (dynamic controller and
-	// Graph router) as this impersonated user while everything else keeps the
-	// admin identity. The envtest apiserver enforces RBAC, so a test can deny
-	// and later grant list/watch per GVR to observe blocked-watch behavior.
-	WatchUser string
+	// StorageMigrationTimeout bounds how long the RGD controller waits for a
+	// StorageVersionMigration before migrating stored objects itself.
+	StorageMigrationTimeout time.Duration
+	LogWriter               io.Writer
 }
 
 // init installs a no-op apiserver warning handler for every client-go client
@@ -372,6 +370,9 @@ func (e *Environment) setupController() error {
 			MaxGraphRevisions:       maxGraphRevisions,
 			RGDConfig:               rgdConfig,
 			ApplyConcurrency:        e.ControllerConfig.ReconcileConfig.ApplyConcurrency,
+			// envtest has no kube-controller-manager, so a StorageVersionMigration
+			// never reports. Fall back to kro's own rewrite pass quickly.
+			StorageMigrationTimeout: e.ControllerConfig.StorageMigrationTimeout,
 		},
 	)
 	gvReconciler := ctrlgraphrevision.NewGraphRevisionReconciler(

@@ -454,6 +454,48 @@ from `metadata.generateName`. A limit of `maxLength=30` permits exactly 30
 characters, but it does not guarantee that names derived for child resources
 by appending text will fit those resources' limits.
 
+#### Validating spec
+
+Use `validation.spec` to add constraints to the `spec` object itself. The value
+uses marker-only SimpleSchema syntax; the `object` type is implicit.
+
+By default, the generated CRD accepts instances without a `spec`, even when
+`spec` has required fields. Required fields are only enforced once `spec` is
+present. Set `required=true` to reject instances that have no `spec`:
+
+```kro
+schema:
+  apiVersion: v1alpha1
+  kind: Application
+  validation:
+    spec: required=true
+  spec:
+    name: string | required=true
+```
+
+The `validation` marker adds a CEL rule on `spec`, which can compare fields
+with each other:
+
+```kro
+schema:
+  apiVersion: v1alpha1
+  kind: Application
+  validation:
+    spec: validation="!has(self.foo) || self.bar == 'baz'"
+  spec:
+    foo: string
+    bar: string
+```
+
+Supported markers are `required`, `description`, `immutable`, and
+`validation`.
+
+Adding `required=true` to an existing RGD is a
+[breaking change](./01-overview.md#breaking-changes): instances that were
+created without a `spec` fail validation on any update that does not add one,
+including the finalizer removal kro does when they are deleted. Give those
+instances a `spec` to update or delete them.
+
 ### 2. Instance Validation
 
 When users create instances, Kubernetes validates them against the generated CRD schema before kro processes them. This means:

@@ -402,6 +402,17 @@ spec:
                               Example: {"Server": {"host": "string", "port": "integer"}}
                             type: object
                             x-kubernetes-preserve-unknown-fields: true
+                          validation:
+                            description: Validation defines constraints on instance
+                              fields.
+                            properties:
+                              spec:
+                                description: |-
+                                  Spec constrains the instance spec object using marker-only SimpleSchema syntax.
+                                  Supported markers are required, description, immutable, and validation.
+                                  Example: "required=true"
+                                type: string
+                            type: object
                         required:
                         - apiVersion
                         - kind

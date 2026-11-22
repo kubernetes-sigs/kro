@@ -614,5 +614,22 @@ _Appears in:_
 | `shortNames` _string array_ | ShortNames are aliases for the generated CRD that can be used with kubectl.<br />Example: ["wa", "webapp"] allows `kubectl get wa` or `kubectl get webapp` instead of `kubectl get webapplications`. |  | MaxItems: 32 <br />Optional: {} <br />items:MaxLength: 63 <br />items:Pattern: `^[a-z]([-a-z0-9]*[a-z0-9])?$` <br /> |
 | `categories` _string array_ | Categories is a list of grouped resources this custom resource belongs to.<br />Resources in a category can be retrieved together with `kubectl get <category>`.<br />Example: ["kro"] makes instances appear in `kubectl get kro`. |  | MaxItems: 32 <br />Optional: {} <br />items:MaxLength: 63 <br />items:Pattern: `^[a-z]([-a-z0-9]*[a-z0-9])?$` <br /> |
 | `metadata` _[CRDMetadata](#crdmetadata)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  | Optional: {} <br /> |
+| `validation` _[SchemaValidation](#schemavalidation)_ | Validation defines constraints on instance fields. |  | Optional: {} <br /> |
+
+
+#### SchemaValidation
+
+
+
+SchemaValidation defines constraints on instance fields.
+
+
+
+_Appears in:_
+- [Schema](#schema)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `spec` _string_ | Spec constrains the instance spec object using marker-only SimpleSchema syntax.<br />Supported markers are required, description, immutable, and validation.<br />Example: "required=true" |  | Optional: {} <br /> |
 
 

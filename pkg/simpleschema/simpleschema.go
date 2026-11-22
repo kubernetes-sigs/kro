@@ -36,6 +36,27 @@ func ToOpenAPISpec(obj map[string]any, customTypes map[string]any) (*extv1.JSONS
 	return t.buildSchema(obj)
 }
 
+// ApplyObjectMarkers applies marker-only SimpleSchema syntax to an object
+// schema that the caller has already built, such as the instance spec. key is
+// the object's name in parent; the required marker adds it to parent.Required.
+func ApplyObjectMarkers(value, key string, schema, parent *extv1.JSONSchemaProps) error {
+	markers, err := ParseMarkers(value)
+	if err != nil {
+		return err
+	}
+
+	for _, marker := range markers {
+		switch marker.MarkerType {
+		case MarkerTypeRequired, MarkerTypeDescription, MarkerTypeValidation,
+			MarkerTypeImmutable:
+		default:
+			return fmt.Errorf("marker %q is not supported for object validation", marker.Key)
+		}
+	}
+
+	return applyMarkers(schema, markers, key, parent)
+}
+
 // StringSchemaFromMarkers converts marker-only SimpleSchema syntax into an
 // OpenAPI string schema. It is intended for fields whose type is fixed by the
 // caller, such as metadata.name.

@@ -995,3 +995,23 @@ func TestCompareConstraints(t *testing.T) {
 		})
 	}
 }
+
+func TestCompareRequiringSpecIsBreaking(t *testing.T) {
+	root := func(required ...string) *v1.JSONSchemaProps {
+		return &v1.JSONSchemaProps{
+			Type:       "object",
+			Required:   required,
+			Properties: map[string]v1.JSONSchemaProps{"spec": {Type: "object"}},
+		}
+	}
+
+	// Default mode, without ConservativeCRDComparison.
+	report := Compare(root(), root("spec"), WithConservativeComparison(false))
+	if assert.Len(t, report.BreakingChanges, 1) {
+		assert.Equal(t, RequiredAdded, report.BreakingChanges[0].ChangeType)
+		assert.Equal(t, "spec", report.BreakingChanges[0].NewValue)
+	}
+
+	report = Compare(root("spec"), root(), WithConservativeComparison(false))
+	assert.Empty(t, report.BreakingChanges)
+}

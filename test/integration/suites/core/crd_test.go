@@ -712,6 +712,95 @@ var _ = Describe("CRD", func() {
 			Expect(env.Client.Delete(ctx, rgd)).To(Succeed())
 		})
 
+		It("should treat validation.spec required=true as a breaking change", func(ctx SpecContext) {
+			rgd := generator.NewResourceGraphDefinition("test-spec-validation",
+				generator.WithSchema(
+					"SpecValidationTest", "v1alpha1",
+					map[string]any{
+						"name": "string",
+						"foo":  "string",
+						"bar":  "string",
+					},
+					nil,
+				),
+			)
+			Expect(env.Client.Create(ctx, rgd)).To(Succeed())
+			DeferCleanup(func(ctx SpecContext) {
+				Expect(env.Client.Delete(ctx, rgd)).To(Succeed())
+			})
+
+			Eventually(func(g Gomega, ctx SpecContext) {
+				g.Expect(env.Client.Get(ctx, types.NamespacedName{Name: rgd.Name}, rgd)).To(Succeed())
+				g.Expect(rgd.Status.State).To(Equal(krov1alpha1.ResourceGraphDefinitionStateActive))
+			}, 30*time.Second, 250*time.Millisecond).WithContext(ctx).Should(Succeed())
+
+			Eventually(func(g Gomega, ctx SpecContext) {
+				g.Expect(env.Client.Get(ctx, types.NamespacedName{Name: rgd.Name}, rgd)).To(Succeed())
+				rgd.Spec.Schema.Validation.Spec = `required=true validation="!has(self.foo) || self.bar == 'baz'"`
+				g.Expect(env.Client.Update(ctx, rgd)).To(Succeed())
+			}, 10*time.Second, 250*time.Millisecond).WithContext(ctx).Should(Succeed())
+
+			// Requiring spec is a breaking change, so kro blocks it.
+			crdName := types.NamespacedName{Name: "specvalidationtests.kro.run"}
+			crd := &apiextensionsv1.CustomResourceDefinition{}
+			Eventually(func(g Gomega, ctx SpecContext) {
+				g.Expect(env.Client.Get(ctx, types.NamespacedName{Name: rgd.Name}, rgd)).To(Succeed())
+				g.Expect(rgd.Status.State).To(Equal(krov1alpha1.ResourceGraphDefinitionStateInactive))
+				g.Expect(env.Client.Get(ctx, crdName, crd)).To(Succeed())
+				g.Expect(crd.Spec.Versions[0].Schema.OpenAPIV3Schema.Required).ToNot(ContainElement("spec"))
+			}, 20*time.Second, 250*time.Millisecond).WithContext(ctx).Should(Succeed())
+
+			// With the allow-breaking-changes annotation, kro applies it.
+			Eventually(func(g Gomega, ctx SpecContext) {
+				g.Expect(env.Client.Get(ctx, types.NamespacedName{Name: rgd.Name}, rgd)).To(Succeed())
+				if rgd.Annotations == nil {
+					rgd.Annotations = map[string]string{}
+				}
+				rgd.Annotations[krov1alpha1.AllowBreakingChangesAnnotation] = "true"
+				g.Expect(env.Client.Update(ctx, rgd)).To(Succeed())
+			}, 10*time.Second, 250*time.Millisecond).WithContext(ctx).Should(Succeed())
+
+			Eventually(func(g Gomega, ctx SpecContext) {
+				g.Expect(env.Client.Get(ctx, crdName, crd)).To(Succeed())
+				root := crd.Spec.Versions[0].Schema.OpenAPIV3Schema
+				g.Expect(root.Required).To(ContainElement("spec"))
+				g.Expect(root.Properties["spec"].XValidations).To(HaveLen(1))
+			}, 20*time.Second, 250*time.Millisecond).WithContext(ctx).Should(Succeed())
+
+			newInstance := func(name string, spec map[string]any) *unstructured.Unstructured {
+				instance := &unstructured.Unstructured{Object: map[string]any{
+					"apiVersion": "kro.run/v1alpha1",
+					"kind":       "SpecValidationTest",
+					"metadata": map[string]any{
+						"name":      name,
+						"namespace": namespace,
+					},
+				}}
+				if spec != nil {
+					instance.Object["spec"] = spec
+				}
+				return instance
+			}
+
+			// Instances without spec, or breaking the rule, are rejected.
+			Eventually(func(g Gomega, ctx SpecContext) {
+				err := env.Client.Create(ctx, newInstance("missing-spec", nil))
+				g.Expect(errors.IsInvalid(err)).To(BeTrue(), "expected an invalid error, got %v", err)
+				g.Expect(err.Error()).To(ContainSubstring("spec: Required value"))
+			}, 20*time.Second, 250*time.Millisecond).WithContext(ctx).Should(Succeed())
+
+			err := env.Client.Create(ctx, newInstance("broken-rule", map[string]any{"foo": "x", "bar": "nope"}))
+			Expect(errors.IsInvalid(err)).To(BeTrue(), "expected an invalid error, got %v", err)
+
+			valid := newInstance("valid", map[string]any{"name": "valid", "foo": "x", "bar": "baz"})
+			Expect(env.Client.Create(ctx, valid)).To(Succeed())
+			Expect(env.Client.Delete(ctx, valid)).To(Succeed())
+			Eventually(func(g Gomega, ctx SpecContext) {
+				err := env.Client.Get(ctx, types.NamespacedName{Name: valid.GetName(), Namespace: namespace}, valid)
+				g.Expect(err).To(MatchError(errors.IsNotFound, "instance should be deleted"))
+			}, 20*time.Second, 250*time.Millisecond).WithContext(ctx).Should(Succeed())
+		})
+
 		It("should update CRD when minimum/maximum markers are removed", func(ctx SpecContext) {
 			rgd := generator.NewResourceGraphDefinition("test-constraint-removal",
 				generator.WithSchema(

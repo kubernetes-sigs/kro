@@ -145,6 +145,18 @@ type Schema struct {
 	// Metadata configures instance metadata validation and metadata applied to the generated CRD.
 	// +kubebuilder:validation:Optional
 	Metadata *CRDMetadata `json:"metadata,omitempty"`
+	// Validation defines constraints on instance fields.
+	// +kubebuilder:validation:Optional
+	Validation SchemaValidation `json:"validation,omitempty,omitzero"`
+}
+
+// SchemaValidation defines constraints on instance fields.
+type SchemaValidation struct {
+	// Spec constrains the instance spec object using marker-only SimpleSchema syntax.
+	// Supported markers are required, description, immutable, and validation.
+	// Example: "required=true"
+	// +kubebuilder:validation:Optional
+	Spec string `json:"spec,omitempty"`
 }
 
 // CRDMetadata configures instance metadata validation and metadata applied to the generated CRD.

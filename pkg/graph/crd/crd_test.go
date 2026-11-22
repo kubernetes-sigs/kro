@@ -290,6 +290,52 @@ func TestSynthesizeCRDNameValidation(t *testing.T) {
 	require.ErrorContains(t, err, "invalid metadata.validation.name")
 }
 
+func TestSynthesizeCRDSpecValidation(t *testing.T) {
+	synthesize := func(t *testing.T, rgSchema *v1alpha1.Schema) (*extv1.CustomResourceDefinition, error) {
+		t.Helper()
+		spec := extv1.JSONSchemaProps{
+			Type:       "object",
+			Properties: map[string]extv1.JSONSchemaProps{"name": {Type: "string"}},
+			Required:   []string{"name"},
+		}
+		return SynthesizeCRD(
+			"example.com", "v1", "Widget",
+			spec, extv1.JSONSchemaProps{Type: "object"},
+			false, extv1.NamespaceScoped, rgSchema,
+		)
+	}
+
+	t.Run("without validation.spec the schema is unchanged", func(t *testing.T) {
+		crd, err := synthesize(t, &v1alpha1.Schema{})
+		require.NoError(t, err)
+		root := crd.Spec.Versions[0].Schema.OpenAPIV3Schema
+		assert.Empty(t, root.Required)
+		assert.Empty(t, root.Properties["spec"].XValidations)
+	})
+
+	t.Run("markers apply to spec", func(t *testing.T) {
+		crd, err := synthesize(t, &v1alpha1.Schema{
+			Validation: v1alpha1.SchemaValidation{Spec: `required=true validation="self.name != 'admin'"`},
+		})
+		require.NoError(t, err)
+		root := crd.Spec.Versions[0].Schema.OpenAPIV3Schema
+		assert.Equal(t, []string{"spec"}, root.Required)
+		spec := root.Properties["spec"]
+		require.Len(t, spec.XValidations, 1)
+		assert.Equal(t, "self.name != 'admin'", spec.XValidations[0].Rule)
+		// The spec's own fields are kept.
+		assert.Equal(t, []string{"name"}, spec.Required)
+		assert.Contains(t, spec.Properties, "name")
+	})
+
+	t.Run("unsupported markers are rejected", func(t *testing.T) {
+		_, err := synthesize(t, &v1alpha1.Schema{
+			Validation: v1alpha1.SchemaValidation{Spec: "maxLength=3"},
+		})
+		require.ErrorContains(t, err, "invalid validation.spec")
+	})
+}
+
 func TestNewCRD(t *testing.T) {
 	tests := []struct {
 		name                   string

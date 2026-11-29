@@ -16,6 +16,7 @@ package versioning_test
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -36,30 +37,38 @@ import (
 	"github.com/kubernetes-sigs/kro/pkg/testutil/generator"
 )
 
-// configMapRGD builds an RGD whose only resource is a ConfigMap carrying the
-// given extra data keys, so an edit to those keys issues a new graph revision
-// with an observable effect.
-func configMapRGD(name, kind string, extra map[string]any) *krov1alpha1.ResourceGraphDefinition {
+// configMapTemplate is the ConfigMap every RGD of this suite renders. An edit
+// to the extra data keys issues a new graph revision with an observable effect.
+func configMapTemplate(extra map[string]any) map[string]any {
 	data := map[string]any{"value": "${schema.spec.value}"}
-	for k, v := range extra {
-		data[k] = v
+	maps.Copy(data, extra)
+	return map[string]any{
+		"apiVersion": "v1",
+		"kind":       "ConfigMap",
+		"metadata": map[string]any{
+			"name":      "${schema.metadata.name}-cm",
+			"namespace": "${schema.metadata.namespace}",
+		},
+		"data": data,
 	}
+}
+
+// configMapRGD builds an RGD whose only resource is configMapTemplate(extra).
+func configMapRGD(name, kind string, extra map[string]any) *krov1alpha1.ResourceGraphDefinition {
 	return generator.NewResourceGraphDefinition(name,
 		generator.WithSchema(
 			kind, "v1alpha1",
-			map[string]any{"value": "string | default=\"hello\""},
+			hubSpec,
 			map[string]any{"configMapName": "${cm.metadata.name}"},
 		),
-		generator.WithResource("cm", map[string]any{
-			"apiVersion": "v1",
-			"kind":       "ConfigMap",
-			"metadata": map[string]any{
-				"name":      "${schema.metadata.name}-cm",
-				"namespace": "${schema.metadata.namespace}",
-			},
-			"data": data,
-		}, nil, nil),
+		generator.WithResource("cm", configMapTemplate(extra), nil, nil),
 	)
+}
+
+func manualRGD(name, kind string, extra map[string]any) *krov1alpha1.ResourceGraphDefinition {
+	rgd := configMapRGD(name, kind, extra)
+	rgd.Spec.Rollout = &krov1alpha1.Rollout{Strategy: krov1alpha1.RolloutStrategyManual}
+	return rgd
 }
 
 func newInstance(kind, namespace, name string) *unstructured.Unstructured {
@@ -87,10 +96,10 @@ func instanceGraphRevision(g Gomega, ctx SpecContext, inst *unstructured.Unstruc
 // waitForRGDActive waits until the RGD is serving the spec generation that is
 // currently on the wire, so a spec change is never observed as "already
 // Active" from the previous generation's status.
-func waitForRGDActive(ctx SpecContext, rgd *krov1alpha1.ResourceGraphDefinition) {
+func waitForRGDActive(ctx SpecContext, cl client.Client, rgd *krov1alpha1.ResourceGraphDefinition) {
 	GinkgoHelper()
 	Eventually(func(g Gomega, ctx SpecContext) {
-		g.Expect(env.Client.Get(ctx, types.NamespacedName{Name: rgd.Name}, rgd)).To(Succeed())
+		g.Expect(cl.Get(ctx, types.NamespacedName{Name: rgd.Name}, rgd)).To(Succeed())
 		g.Expect(rgd.Status.State).To(Equal(krov1alpha1.ResourceGraphDefinitionStateActive),
 			"conditions: %s", conditionsSummary(rgd))
 		for _, condition := range rgd.Status.Conditions {
@@ -100,6 +109,39 @@ func waitForRGDActive(ctx SpecContext, rgd *krov1alpha1.ResourceGraphDefinition)
 			}
 		}
 	}, 60*time.Second, 250*time.Millisecond).WithContext(ctx).Should(Succeed())
+}
+
+// createRGD creates the RGD on the suite's control plane, deletes it when the
+// spec ends, and waits for it to be served.
+func createRGD(ctx SpecContext, rgd *krov1alpha1.ResourceGraphDefinition) {
+	GinkgoHelper()
+	Expect(env.Client.Create(ctx, rgd)).To(Succeed())
+	DeferCleanup(func(ctx SpecContext) {
+		Expect(client.IgnoreNotFound(env.Client.Delete(ctx, rgd))).To(Succeed())
+	})
+	waitForRGDActive(ctx, env.Client, rgd)
+}
+
+// setConfigMapData replaces the extra data keys of the RGD's ConfigMap, which
+// issues a new graph revision, and waits for the RGD to serve it.
+func setConfigMapData(ctx SpecContext, cl client.Client, rgd *krov1alpha1.ResourceGraphDefinition, extra map[string]any) {
+	GinkgoHelper()
+	template := toRawExtension(configMapTemplate(extra))
+	updateRGD(ctx, cl, rgd.Name, func(live *krov1alpha1.ResourceGraphDefinition) {
+		live.Spec.Resources[0].Template = template
+	})
+	waitForRGDActive(ctx, cl, rgd)
+}
+
+// updateInstance applies mutate to the live instance, retrying on conflict.
+func updateInstance(ctx SpecContext, cl client.Client, inst *unstructured.Unstructured, mutate func(*unstructured.Unstructured)) {
+	GinkgoHelper()
+	Eventually(func(g Gomega, ctx SpecContext) {
+		live := inst.DeepCopy()
+		g.Expect(cl.Get(ctx, client.ObjectKeyFromObject(inst), live)).To(Succeed())
+		mutate(live)
+		g.Expect(cl.Update(ctx, live)).To(Succeed())
+	}, 30*time.Second, 250*time.Millisecond).WithContext(ctx).Should(Succeed())
 }
 
 // conditionsSummary renders an RGD's conditions for assertion messages.
@@ -130,13 +172,8 @@ var _ = Describe("Rollout", func() {
 
 	It("keeps Manual instances on their revision until the pin moves them", func(ctx SpecContext) {
 		kind := "ManualApp"
-		rgd := configMapRGD("test-manual-"+rand.String(5), kind, nil)
-		rgd.Spec.Rollout = &krov1alpha1.Rollout{Strategy: krov1alpha1.RolloutStrategyManual}
-		Expect(env.Client.Create(ctx, rgd)).To(Succeed())
-		DeferCleanup(func(ctx SpecContext) {
-			Expect(client.IgnoreNotFound(env.Client.Delete(ctx, rgd))).To(Succeed())
-		})
-		waitForRGDActive(ctx, rgd)
+		rgd := manualRGD("test-manual-"+rand.String(5), kind, nil)
+		createRGD(ctx, rgd)
 
 		first := newInstance(kind, namespace, "first")
 		Expect(env.Client.Create(ctx, first)).To(Succeed())
@@ -150,23 +187,7 @@ var _ = Describe("Rollout", func() {
 		}, 60*time.Second, 250*time.Millisecond).WithContext(ctx).Should(Succeed())
 
 		// Issue revision 2 by changing the rendered ConfigMap.
-		Eventually(func(g Gomega, ctx SpecContext) {
-			g.Expect(env.Client.Get(ctx, types.NamespacedName{Name: rgd.Name}, rgd)).To(Succeed())
-			rgd.Spec.Resources[0].Template = toRawExtension(map[string]any{
-				"apiVersion": "v1",
-				"kind":       "ConfigMap",
-				"metadata": map[string]any{
-					"name":      "${schema.metadata.name}-cm",
-					"namespace": "${schema.metadata.namespace}",
-				},
-				"data": map[string]any{
-					"value": "${schema.spec.value}",
-					"extra": "from-revision-2",
-				},
-			})
-			g.Expect(env.Client.Update(ctx, rgd)).To(Succeed())
-		}, 30*time.Second, 250*time.Millisecond).WithContext(ctx).Should(Succeed())
-		waitForRGDActive(ctx, rgd)
+		setConfigMapData(ctx, env.Client, rgd, map[string]any{"extra": "from-revision-2"})
 
 		// A fresh instance adopts the latest revision...
 		second := newInstance(kind, namespace, "second")
@@ -186,17 +207,14 @@ var _ = Describe("Rollout", func() {
 		}, 10*time.Second, 1*time.Second).WithContext(ctx).Should(Succeed())
 
 		// Pinning it to revision 2 moves it.
-		Eventually(func(g Gomega, ctx SpecContext) {
-			live := first.DeepCopy()
-			g.Expect(env.Client.Get(ctx, client.ObjectKeyFromObject(first), live)).To(Succeed())
+		updateInstance(ctx, env.Client, first, func(live *unstructured.Unstructured) {
 			annotations := live.GetAnnotations()
 			if annotations == nil {
 				annotations = map[string]string{}
 			}
 			annotations[krov1alpha1.InstanceGraphRevisionAnnotation] = "2"
 			live.SetAnnotations(annotations)
-			g.Expect(env.Client.Update(ctx, live)).To(Succeed())
-		}, 30*time.Second, 250*time.Millisecond).WithContext(ctx).Should(Succeed())
+		})
 
 		Eventually(func(g Gomega, ctx SpecContext) {
 			g.Expect(instanceGraphRevision(g, ctx, first)).To(Equal(int64(2)))
@@ -207,13 +225,8 @@ var _ = Describe("Rollout", func() {
 
 	It("retains a graph revision an instance is pinned to", func(ctx SpecContext) {
 		kind := "PinnedApp"
-		rgd := configMapRGD("test-retention-"+rand.String(5), kind, nil)
-		rgd.Spec.Rollout = &krov1alpha1.Rollout{Strategy: krov1alpha1.RolloutStrategyManual}
-		Expect(env.Client.Create(ctx, rgd)).To(Succeed())
-		DeferCleanup(func(ctx SpecContext) {
-			Expect(client.IgnoreNotFound(env.Client.Delete(ctx, rgd))).To(Succeed())
-		})
-		waitForRGDActive(ctx, rgd)
+		rgd := manualRGD("test-retention-"+rand.String(5), kind, nil)
+		createRGD(ctx, rgd)
 
 		pinned := newInstance(kind, namespace, "pinned")
 		pinned.SetAnnotations(map[string]string{krov1alpha1.InstanceGraphRevisionAnnotation: "1"})
@@ -224,24 +237,7 @@ var _ = Describe("Rollout", func() {
 
 		// Four more revisions, well past MaxGraphRevisions.
 		for i := 2; i <= 5; i++ {
-			value := fmt.Sprintf("edit-%d", i)
-			Eventually(func(g Gomega, ctx SpecContext) {
-				g.Expect(env.Client.Get(ctx, types.NamespacedName{Name: rgd.Name}, rgd)).To(Succeed())
-				rgd.Spec.Resources[0].Template = toRawExtension(map[string]any{
-					"apiVersion": "v1",
-					"kind":       "ConfigMap",
-					"metadata": map[string]any{
-						"name":      "${schema.metadata.name}-cm",
-						"namespace": "${schema.metadata.namespace}",
-					},
-					"data": map[string]any{
-						"value": "${schema.spec.value}",
-						"extra": value,
-					},
-				})
-				g.Expect(env.Client.Update(ctx, rgd)).To(Succeed())
-			}, 30*time.Second, 250*time.Millisecond).WithContext(ctx).Should(Succeed())
-			waitForRGDActive(ctx, rgd)
+			setConfigMapData(ctx, env.Client, rgd, map[string]any{"extra": fmt.Sprintf("edit-%d", i)})
 		}
 
 		revisionOne := graphRevisionName(rgd.Name, 1)
@@ -252,35 +248,16 @@ var _ = Describe("Rollout", func() {
 		}, 15*time.Second, 1*time.Second).WithContext(ctx).Should(Succeed())
 
 		// Unpinning releases the revision; the next RGD edit runs GC again.
-		Eventually(func(g Gomega, ctx SpecContext) {
-			live := pinned.DeepCopy()
-			g.Expect(env.Client.Get(ctx, client.ObjectKeyFromObject(pinned), live)).To(Succeed())
+		updateInstance(ctx, env.Client, pinned, func(live *unstructured.Unstructured) {
 			live.SetAnnotations(map[string]string{
 				krov1alpha1.InstanceGraphRevisionAnnotation: krov1alpha1.GraphRevisionLatest,
 			})
-			g.Expect(env.Client.Update(ctx, live)).To(Succeed())
-		}, 30*time.Second, 250*time.Millisecond).WithContext(ctx).Should(Succeed())
+		})
 		Eventually(func(g Gomega, ctx SpecContext) {
 			g.Expect(instanceGraphRevision(g, ctx, pinned)).To(BeNumerically(">", int64(1)))
 		}, 60*time.Second, 250*time.Millisecond).WithContext(ctx).Should(Succeed())
 
-		Eventually(func(g Gomega, ctx SpecContext) {
-			g.Expect(env.Client.Get(ctx, types.NamespacedName{Name: rgd.Name}, rgd)).To(Succeed())
-			rgd.Spec.Resources[0].Template = toRawExtension(map[string]any{
-				"apiVersion": "v1",
-				"kind":       "ConfigMap",
-				"metadata": map[string]any{
-					"name":      "${schema.metadata.name}-cm",
-					"namespace": "${schema.metadata.namespace}",
-				},
-				"data": map[string]any{
-					"value": "${schema.spec.value}",
-					"extra": "final",
-				},
-			})
-			g.Expect(env.Client.Update(ctx, rgd)).To(Succeed())
-		}, 30*time.Second, 250*time.Millisecond).WithContext(ctx).Should(Succeed())
-		waitForRGDActive(ctx, rgd)
+		setConfigMapData(ctx, env.Client, rgd, map[string]any{"extra": "final"})
 
 		Eventually(func(g Gomega, ctx SpecContext) {
 			gr := &internalv1alpha1.GraphRevision{}
@@ -312,24 +289,6 @@ var _ = Describe("Rollout across an RGD recreation", func() {
 		kind := "LineageApp"
 		name := "test-lineage-" + rand.String(5)
 
-		manualRGD := func(marker string) *krov1alpha1.ResourceGraphDefinition {
-			rgd := configMapRGD(name, kind, map[string]any{"marker": marker})
-			rgd.Spec.Rollout = &krov1alpha1.Rollout{Strategy: krov1alpha1.RolloutStrategyManual}
-			return rgd
-		}
-		waitActive := func(rgd *krov1alpha1.ResourceGraphDefinition) {
-			GinkgoHelper()
-			Eventually(func(g Gomega, ctx SpecContext) {
-				g.Expect(cl.Get(ctx, types.NamespacedName{Name: name}, rgd)).To(Succeed())
-				g.Expect(rgd.Status.State).To(Equal(krov1alpha1.ResourceGraphDefinitionStateActive),
-					"conditions: %s", conditionsSummary(rgd))
-				for _, condition := range rgd.Status.Conditions {
-					if condition.Type == krov1alpha1.InstanceConditionTypeReady {
-						g.Expect(condition.ObservedGeneration).To(Equal(rgd.Generation))
-					}
-				}
-			}, 60*time.Second, 250*time.Millisecond).WithContext(ctx).Should(Succeed())
-		}
 		// observe returns the revision and state an instance reports, why its
 		// graph did not resolve, and the marker of the graph that rendered its ConfigMap.
 		observe := func(g Gomega, ctx SpecContext, inst *unstructured.Unstructured) (int64, string, string, string) {
@@ -360,19 +319,14 @@ var _ = Describe("Rollout across an RGD recreation", func() {
 		}
 
 		// The first RGD: "one" runs revision 1, "two" runs revision 2.
-		rgd := manualRGD("old-1")
+		rgd := manualRGD(name, kind, map[string]any{"marker": "old-1"})
 		Expect(cl.Create(ctx, rgd)).To(Succeed())
-		waitActive(rgd)
+		waitForRGDActive(ctx, cl, rgd)
 		one := newInstance(kind, namespace, "one")
 		Expect(cl.Create(ctx, one)).To(Succeed())
 		expectRunning(one, 1, "old-1")
 
-		Eventually(func(g Gomega, ctx SpecContext) {
-			g.Expect(cl.Get(ctx, types.NamespacedName{Name: name}, rgd)).To(Succeed())
-			rgd.Spec.Resources[0].Template = manualRGD("old-2").Spec.Resources[0].Template
-			g.Expect(cl.Update(ctx, rgd)).To(Succeed())
-		}, 30*time.Second, 250*time.Millisecond).WithContext(ctx).Should(Succeed())
-		waitActive(rgd)
+		setConfigMapData(ctx, cl, rgd, map[string]any{"marker": "old-2"})
 		two := newInstance(kind, namespace, "two")
 		Expect(cl.Create(ctx, two)).To(Succeed())
 		expectRunning(two, 2, "old-2")
@@ -402,9 +356,9 @@ var _ = Describe("Rollout across an RGD recreation", func() {
 
 		// Recreate it under the same name with another graph. Its numbering
 		// starts above the revisions the instances hold.
-		rgd = manualRGD("new")
+		rgd = manualRGD(name, kind, map[string]any{"marker": "new"})
 		Expect(cl.Create(ctx, rgd)).To(Succeed())
-		waitActive(rgd)
+		waitForRGDActive(ctx, cl, rgd)
 		Expect(rgd.Status.LastIssuedRevision).To(Equal(int64(3)))
 
 		// Neither instance moves to the new graph: each reports why and keeps what it has.
@@ -427,14 +381,11 @@ var _ = Describe("Rollout across an RGD recreation", func() {
 		}
 
 		// The pin the message asks for moves an instance on purpose.
-		Eventually(func(g Gomega, ctx SpecContext) {
-			live := one.DeepCopy()
-			g.Expect(cl.Get(ctx, client.ObjectKeyFromObject(one), live)).To(Succeed())
+		updateInstance(ctx, cl, one, func(live *unstructured.Unstructured) {
 			live.SetAnnotations(map[string]string{
 				krov1alpha1.InstanceGraphRevisionAnnotation: krov1alpha1.GraphRevisionLatest,
 			})
-			g.Expect(cl.Update(ctx, live)).To(Succeed())
-		}, 30*time.Second, 250*time.Millisecond).WithContext(ctx).Should(Succeed())
+		})
 		expectRunning(one, 3, "new")
 
 		_, state, _, marker := observe(Default, ctx, two)

@@ -118,41 +118,51 @@ func storedConfigMapNames(t *testing.T, rc client.Client) []string {
 	return names
 }
 
-func statusInt64(t *testing.T, obj *unstructured.Unstructured, field string) (int64, bool) {
+// assertStatusRevision checks a revision field of the instance status. The
+// field must be absent when want is zero.
+func assertStatusRevision(t *testing.T, obj *unstructured.Unstructured, field string, want int64, msgAndArgs ...any) {
 	t.Helper()
 
-	val, found, err := unstructured.NestedInt64(obj.Object, "status", field)
+	if len(msgAndArgs) == 0 {
+		msgAndArgs = []any{"status." + field}
+	}
+	got, found, err := unstructured.NestedInt64(obj.Object, "status", field)
 	require.NoError(t, err)
-	return val, found
+	assert.Equal(t, want > 0, found, msgAndArgs...)
+	assert.Equal(t, want, got, msgAndArgs...)
 }
 
-// twoRevisionController wires a controller whose registry holds revision 1
-// (ConfigMap cm-rev1) and revision 2 (ConfigMap cm-rev2), both Active.
-func twoRevisionController(t *testing.T, inst *unstructured.Unstructured) (*Controller, client.Client, func() *unstructured.Unstructured) {
+// revisionTwoController wires a controller with revision 1 (ConfigMap
+// cm-rev1) and the given revision 2, both Active, applying through rc.
+func revisionTwoController(
+	t *testing.T,
+	inst *unstructured.Unstructured,
+	revisionTwo *v1alpha1.ResourceGraphDefinitionSpec,
+	rc client.Client,
+) (*Controller, func() *unstructured.Unstructured) {
 	t.Helper()
 
 	raw := newControllerTestDynamicClient(t, inst.DeepCopy())
+	c, _ := newGraphEngineControllerUnderTest(t, raw, testRGDSpecWithConfigMap("cm-rev1", ""),
+		revisions.RevisionStateActive, newTestRealCompiler(t), rc,
+		revisions.Entry{Revision: 2, State: revisions.RevisionStateActive, RGDSpec: revisionTwo})
+	return c, func() *unstructured.Unstructured { return getStoredParentObject(t, raw) }
+}
+
+// twoRevisionController is revisionTwoController with ConfigMap cm-rev2 as
+// revision 2 and a runtime client of its own.
+func twoRevisionController(t *testing.T, inst *unstructured.Unstructured) (*Controller, client.Client, func() *unstructured.Unstructured) {
+	t.Helper()
+
 	rc := newFakeRuntimeClient(t)
-	c, _ := newGraphEngineControllerUnderTest(
-		t,
-		raw,
-		testRGDSpecWithConfigMap("cm-rev1", ""),
-		revisions.RevisionStateActive,
-		newTestRealCompiler(t),
-		rc,
-		revisions.Entry{
-			Revision: 2,
-			State:    revisions.RevisionStateActive,
-			RGDSpec:  testRGDSpecWithConfigMap("cm-rev2", ""),
-		},
-	)
-	return c, rc, func() *unstructured.Unstructured { return getStoredParentObject(t, raw) }
+	c, stored := revisionTwoController(t, inst, testRGDSpecWithConfigMap("cm-rev2", ""), rc)
+	return c, rc, stored
 }
 
 func TestReconcileViaGraphEngine_RevisionPinning(t *testing.T) {
-	t.Run("annotation pins the instance to an older revision", func(t *testing.T) {
-		featuregatetesting.SetFeatureGateDuringTest(t, features.FeatureGate, features.GraphRevisionPinning, true)
+	featuregatetesting.SetFeatureGateDuringTest(t, features.FeatureGate, features.GraphRevisionPinning, true)
 
+	t.Run("annotation pins the instance to an older revision", func(t *testing.T) {
 		inst := newInstanceObject("demo", "default")
 		inst.SetAnnotations(map[string]string{v1alpha1.InstanceGraphRevisionAnnotation: "1"})
 		c, rc, stored := twoRevisionController(t, inst)
@@ -162,17 +172,11 @@ func TestReconcileViaGraphEngine_RevisionPinning(t *testing.T) {
 		assert.Equal(t, []string{"cm-rev1"}, storedConfigMapNames(t, rc))
 
 		obj := stored()
-		cur, found := statusInt64(t, obj, "graphRevision")
-		require.True(t, found, "status.graphRevision must be written")
-		assert.Equal(t, int64(1), cur)
-		target, found := statusInt64(t, obj, "targetGraphRevision")
-		require.True(t, found, "status.targetGraphRevision must be written")
-		assert.Equal(t, int64(1), target)
+		assertStatusRevision(t, obj, "graphRevision", 1, "status.graphRevision must be written")
+		assertStatusRevision(t, obj, "targetGraphRevision", 1, "status.targetGraphRevision must be written")
 	})
 
 	t.Run("Manual strategy holds the instance on its recorded revision", func(t *testing.T) {
-		featuregatetesting.SetFeatureGateDuringTest(t, features.FeatureGate, features.GraphRevisionPinning, true)
-
 		inst := newInstanceObject("demo", "default")
 		inst.Object["status"] = map[string]any{"graphRevision": int64(1)}
 		c, rc, stored := twoRevisionController(t, inst)
@@ -181,13 +185,10 @@ func TestReconcileViaGraphEngine_RevisionPinning(t *testing.T) {
 		require.NoError(t, c.reconcileViaGraphEngine(context.Background(), inst, &fakeInstanceWatcher{}))
 
 		assert.Equal(t, []string{"cm-rev1"}, storedConfigMapNames(t, rc))
-		cur, _ := statusInt64(t, stored(), "graphRevision")
-		assert.Equal(t, int64(1), cur)
+		assertStatusRevision(t, stored(), "graphRevision", 1)
 	})
 
 	t.Run("Latest strategy without a pin moves to the latest revision", func(t *testing.T) {
-		featuregatetesting.SetFeatureGateDuringTest(t, features.FeatureGate, features.GraphRevisionPinning, true)
-
 		inst := newInstanceObject("demo", "default")
 		inst.Object["status"] = map[string]any{"graphRevision": int64(1)}
 		c, rc, stored := twoRevisionController(t, inst)
@@ -195,13 +196,10 @@ func TestReconcileViaGraphEngine_RevisionPinning(t *testing.T) {
 		require.NoError(t, c.reconcileViaGraphEngine(context.Background(), inst, &fakeInstanceWatcher{}))
 
 		assert.Equal(t, []string{"cm-rev2"}, storedConfigMapNames(t, rc))
-		cur, _ := statusInt64(t, stored(), "graphRevision")
-		assert.Equal(t, int64(2), cur)
+		assertStatusRevision(t, stored(), "graphRevision", 2)
 	})
 
 	t.Run("pin to a missing revision reports GraphRevisionUnavailable and applies nothing", func(t *testing.T) {
-		featuregatetesting.SetFeatureGateDuringTest(t, features.FeatureGate, features.GraphRevisionPinning, true)
-
 		inst := newInstanceObject("demo", "default")
 		inst.SetAnnotations(map[string]string{v1alpha1.InstanceGraphRevisionAnnotation: "7"})
 		c, rc, stored := twoRevisionController(t, inst)
@@ -217,14 +215,10 @@ func TestReconcileViaGraphEngine_RevisionPinning(t *testing.T) {
 		assert.Equal(t, metav1.ConditionFalse, cond.Status)
 		require.NotNil(t, cond.Reason)
 		assert.Equal(t, "GraphRevisionUnavailable", *cond.Reason)
-		target, found := statusInt64(t, obj, "targetGraphRevision")
-		require.True(t, found)
-		assert.Equal(t, int64(7), target)
+		assertStatusRevision(t, obj, "targetGraphRevision", 7)
 	})
 
 	t.Run("invalid annotation is terminal and names the annotation", func(t *testing.T) {
-		featuregatetesting.SetFeatureGateDuringTest(t, features.FeatureGate, features.GraphRevisionPinning, true)
-
 		inst := newInstanceObject("demo", "default")
 		inst.SetAnnotations(map[string]string{v1alpha1.InstanceGraphRevisionAnnotation: "abc"})
 		c, rc, stored := twoRevisionController(t, inst)
@@ -240,8 +234,6 @@ func TestReconcileViaGraphEngine_RevisionPinning(t *testing.T) {
 	})
 
 	t.Run("invalid annotation clears the target of an earlier pin", func(t *testing.T) {
-		featuregatetesting.SetFeatureGateDuringTest(t, features.FeatureGate, features.GraphRevisionPinning, true)
-
 		inst := newInstanceObject("demo", "default")
 		inst.SetAnnotations(map[string]string{v1alpha1.InstanceGraphRevisionAnnotation: "abc"})
 		inst.Object["status"] = map[string]any{"graphRevision": int64(1), "targetGraphRevision": int64(7)}
@@ -250,13 +242,13 @@ func TestReconcileViaGraphEngine_RevisionPinning(t *testing.T) {
 		require.Error(t, c.reconcileViaGraphEngine(context.Background(), inst, &fakeInstanceWatcher{}))
 
 		obj := stored()
-		_, found := statusInt64(t, obj, "targetGraphRevision")
-		assert.False(t, found, "a pin that names no revision must not keep an older target")
-		cur, _ := statusInt64(t, obj, "graphRevision")
-		assert.Equal(t, int64(1), cur, "the revision the instance runs is untouched")
+		assertStatusRevision(t, obj, "targetGraphRevision", 0, "a pin that names no revision must not keep an older target")
+		assertStatusRevision(t, obj, "graphRevision", 1, "the revision the instance runs is untouched")
 	})
 
 	t.Run("gate off ignores the annotation and writes no revision fields", func(t *testing.T) {
+		featuregatetesting.SetFeatureGateDuringTest(t, features.FeatureGate, features.GraphRevisionPinning, false)
+
 		inst := newInstanceObject("demo", "default")
 		inst.SetAnnotations(map[string]string{v1alpha1.InstanceGraphRevisionAnnotation: "1"})
 		c, rc, stored := twoRevisionController(t, inst)
@@ -266,10 +258,8 @@ func TestReconcileViaGraphEngine_RevisionPinning(t *testing.T) {
 		assert.Equal(t, []string{"cm-rev2"}, storedConfigMapNames(t, rc))
 
 		obj := stored()
-		_, found := statusInt64(t, obj, "graphRevision")
-		assert.False(t, found, "status.graphRevision must not be written with the gate off")
-		_, found = statusInt64(t, obj, "targetGraphRevision")
-		assert.False(t, found, "status.targetGraphRevision must not be written with the gate off")
+		assertStatusRevision(t, obj, "graphRevision", 0, "status.graphRevision must not be written with the gate off")
+		assertStatusRevision(t, obj, "targetGraphRevision", 0, "status.targetGraphRevision must not be written with the gate off")
 	})
 }
 
@@ -332,24 +322,6 @@ func (f *failingPatchClient) Patch(ctx context.Context, obj client.Object, patch
 		return errors.New("SSA apply failed: connection refused")
 	}
 	return f.Client.Patch(ctx, obj, patch, opts...)
-}
-
-// revisionTwoController wires a controller with revision 1 (ConfigMap
-// cm-rev1) and the given revision 2, both Active, under Manual rollout.
-func revisionTwoController(
-	t *testing.T,
-	inst *unstructured.Unstructured,
-	revisionTwo *v1alpha1.ResourceGraphDefinitionSpec,
-	rc client.Client,
-) (*Controller, func() *unstructured.Unstructured) {
-	t.Helper()
-
-	raw := newControllerTestDynamicClient(t, inst.DeepCopy())
-	c, _ := newGraphEngineControllerUnderTest(t, raw, testRGDSpecWithConfigMap("cm-rev1", ""),
-		revisions.RevisionStateActive, newTestRealCompiler(t), rc,
-		revisions.Entry{Revision: 2, State: revisions.RevisionStateActive, RGDSpec: revisionTwo})
-	c.reconcileConfig.RolloutStrategy = v1alpha1.RolloutStrategyManual
-	return c, func() *unstructured.Unstructured { return getStoredParentObject(t, raw) }
 }
 
 // specWithSecondResource is testRGDSpecWithConfigMap plus one more resource:
@@ -415,17 +387,14 @@ func TestReconcileViaGraphEngine_GraphRevisionMovesOnlyWithItsResources(t *testi
 			}
 			rc := newFakeRuntimeClient(t)
 			c, stored := revisionTwoController(t, inst, tt.revisionTwo, &failingPatchClient{Client: rc, name: tt.failPatch})
+			c.reconcileConfig.RolloutStrategy = v1alpha1.RolloutStrategyManual
 
 			require.Error(t, c.reconcileViaGraphEngine(context.Background(), inst, &fakeInstanceWatcher{}))
 			assert.ElementsMatch(t, tt.wantApplied, storedConfigMapNames(t, rc))
 
 			obj := stored()
-			cur, found := statusInt64(t, obj, "graphRevision")
-			assert.Equal(t, tt.wantCurrent > 0, found)
-			assert.Equal(t, tt.wantCurrent, cur)
-			target, found := statusInt64(t, obj, "targetGraphRevision")
-			require.True(t, found, "the revision the instance is heading for stays visible")
-			assert.Equal(t, int64(2), target)
+			assertStatusRevision(t, obj, "graphRevision", tt.wantCurrent)
+			assertStatusRevision(t, obj, "targetGraphRevision", 2, "the revision the instance is heading for stays visible")
 			assert.Equal(t, string(v1alpha1.InstanceStateError), obj.Object["status"].(map[string]any)["state"])
 		})
 	}
@@ -439,6 +408,7 @@ func TestReconcileViaGraphEngine_RemovingARejectedPinReturnsToTheRecordedRevisio
 	inst.Object["status"] = map[string]any{"graphRevision": int64(1), "targetGraphRevision": int64(1)}
 	rc := newFakeRuntimeClient(t)
 	c, stored := revisionTwoController(t, inst, specWithSecondResource("cm-rev2", ""), rc)
+	c.reconcileConfig.RolloutStrategy = v1alpha1.RolloutStrategyManual
 
 	require.Error(t, c.reconcileViaGraphEngine(context.Background(), inst, &fakeInstanceWatcher{}))
 
@@ -451,8 +421,6 @@ func TestReconcileViaGraphEngine_RemovingARejectedPinReturnsToTheRecordedRevisio
 
 	assert.Equal(t, []string{"cm-rev1"}, storedConfigMapNames(t, rc))
 	obj := stored()
-	cur, _ := statusInt64(t, obj, "graphRevision")
-	assert.Equal(t, int64(1), cur)
-	target, _ := statusInt64(t, obj, "targetGraphRevision")
-	assert.Equal(t, int64(1), target)
+	assertStatusRevision(t, obj, "graphRevision", 1)
+	assertStatusRevision(t, obj, "targetGraphRevision", 1)
 }

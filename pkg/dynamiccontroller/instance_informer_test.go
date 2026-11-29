@@ -255,6 +255,34 @@ func TestReferencedGraphRevisions(t *testing.T) {
 		assert.False(t, ok)
 		assert.Nil(t, refs)
 	})
+
+	t.Run("gate on but metadata informer reports unavailable", func(t *testing.T) {
+		featuregatetesting.SetFeatureGateDuringTest(t, features.FeatureGate, features.GraphRevisionPinning, true)
+
+		metaScheme := runtime.NewScheme()
+		require.NoError(t, v1.AddMetaToScheme(metaScheme))
+		pinned := &v1.PartialObjectMetadata{}
+		pinned.SetGroupVersionKind(schema.GroupVersionKind{Group: "test", Version: "v1", Kind: "Test"})
+		pinned.SetNamespace("default")
+		pinned.SetName("pinned")
+		pinned.SetAnnotations(map[string]string{v1alpha1.InstanceGraphRevisionAnnotation: "3"})
+
+		// Without a dynamic client the parents stay on metadata informers.
+		dc := NewDynamicController(noopLogger(), testConfig(), fake.NewSimpleMetadataClient(metaScheme, pinned), nil,
+			meta.NewDefaultRESTMapper(metaScheme.PreferredVersionAllGroups()))
+		ctx, cancel := context.WithCancel(t.Context())
+		t.Cleanup(cancel)
+		dc.ctx.Store(&ctx)
+		registerNoopHandler(t, dc)
+
+		keys, cached := dc.InstanceKeys(testInstanceGVR)
+		require.True(t, cached)
+		require.Len(t, keys, 1)
+
+		refs, ok := dc.ReferencedGraphRevisions(testInstanceGVR)
+		assert.False(t, ok)
+		assert.Nil(t, refs)
+	})
 }
 
 func TestInstanceKeys(t *testing.T) {

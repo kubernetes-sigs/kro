@@ -21,6 +21,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-logr/logr"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	extv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
@@ -33,13 +35,17 @@ import (
 	kubefake "k8s.io/client-go/kubernetes/fake"
 	clienttesting "k8s.io/client-go/testing"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	featuregatetesting "k8s.io/component-base/featuregate/testing"
 
 	"github.com/kubernetes-sigs/kro/api/v1alpha1"
 	krofake "github.com/kubernetes-sigs/kro/pkg/client/fake"
 	"github.com/kubernetes-sigs/kro/pkg/features"
+	"github.com/kubernetes-sigs/kro/pkg/graph/revisions"
 	"github.com/kubernetes-sigs/kro/pkg/metadata"
+	"github.com/kubernetes-sigs/kro/pkg/metrics"
+	kwatch "github.com/kubernetes-sigs/kro/pkg/watch"
 )
 
 const migrationTestHub = "v1beta1"
@@ -326,4 +332,63 @@ func TestStorageMigrationNoopWhenOnlyTheHubIsStored(t *testing.T) {
 	assert.True(t, done)
 	assert.Empty(t, crdManager.storedVersions, "nothing to migrate, nothing to write")
 	assert.Empty(t, dynamicClient.Actions(), "this path runs on every reconcile and must make no API calls")
+}
+
+// A pending storage migration requeues the RGD every few seconds. Those passes
+// must not send every instance through a reconcile again.
+func TestReconcileDoesNotReenqueueInstancesWhilePollingAStorageMigration(t *testing.T) {
+	featuregatetesting.SetFeatureGateDuringTest(t, features.FeatureGate, features.GraphRevisionPinning, true)
+	featuregatetesting.SetFeatureGateDuringTest(t, features.FeatureGate, features.MultiVersionSchema, true)
+
+	rgd := newTestRGD("network-graph")
+	rgd.UID = "rgd-uid"
+	rgd.Generation = 1
+	liveRevision, entry := newActiveGraphRevisionFixture(t, rgd, 1)
+	gvr := entry.CompiledGraph.Instance.Meta.GVR
+	registry := revisions.NewRegistry()
+	registry.Put(entry)
+
+	clientSet := krofake.NewFakeSet(dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
+		runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{storageVersionMigrationGVR: "StorageVersionMigrationList"},
+	))
+	kubeClient := kubefake.NewSimpleClientset()
+	kubeClient.Resources = []*metav1.APIResourceList{{
+		GroupVersion: storageVersionMigrationGroupVersion,
+		APIResources: []metav1.APIResource{{Name: storageVersionMigrationGVR.Resource}},
+	}}
+	clientSet.KubernetesClient = kubeClient
+
+	cl := newTestClient(t, interceptor.Funcs{}, liveRevision)
+	reconciler := &ResourceGraphDefinitionReconciler{
+		Client:          cl,
+		apiReader:       cl,
+		metadataLabeler: metadata.NewKROMetaLabeler(),
+		rgBuilder:       newTestBuilder(),
+		dynamicController: newRunningDynamicControllerWithInstances(t,
+			[]runtime.Object{newInstance("one", 0, ""), newInstance("two", 0, "")}, gvr),
+		crdManager:        &stubCRDManager{getReturn: migrationTestCRD()},
+		clientSet:         clientSet,
+		instanceLogger:    logr.Discard(),
+		newEventRecorder:  newFakeEventRecorderFactory(),
+		revisionsRegistry: registry,
+		cfg:               Config{MaxGraphRevisions: 20, ProgressRequeueDelay: 3 * time.Second, StorageMigrationTimeout: time.Hour},
+	}
+
+	enqueued := metrics.DynInformerEventsTotal.WithLabelValues(gvr.String(), string(kwatch.EventUpdate))
+	before := testutil.ToFloat64(enqueued)
+	reconcile := func() float64 {
+		t.Helper()
+		result, _, _, err := reconciler.reconcileResourceGraphDefinition(context.Background(), rgd)
+		require.NoError(t, err)
+		require.Equal(t, 3*time.Second, result.RequeueAfter, "the migration is still pending")
+		return testutil.ToFloat64(enqueued) - before
+	}
+
+	assert.Equal(t, 2.0, reconcile(), "registering the controller enqueues both instances")
+	assert.Equal(t, 2.0, reconcile(), "a pass that only polls the migration enqueues nothing")
+	assert.Equal(t, 2.0, reconcile(), "nor does the one after it")
+
+	rgd.Generation = 2
+	assert.Equal(t, 4.0, reconcile(), "an edit made while the migration is pending still reaches the instances")
 }

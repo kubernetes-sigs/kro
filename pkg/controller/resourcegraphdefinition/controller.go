@@ -95,6 +95,10 @@ type ResourceGraphDefinitionReconciler struct {
 	// cluster's migrator never finished, so kro stops waiting for it.
 	stalledMigrations sync.Map
 
+	// migrationPolls records the serving state an RGD had when a reconcile ended
+	// waiting on a storage migration, so the polling passes do not register it again.
+	migrationPolls sync.Map
+
 	// pendingMigrations records the migration objects kro created and has not
 	// seen deleted yet, so cleanup is retried without a call on every reconcile.
 	//

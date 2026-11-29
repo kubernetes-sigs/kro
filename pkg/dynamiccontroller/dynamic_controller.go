@@ -573,6 +573,10 @@ func (dc *DynamicController) ReferencedGraphRevisions(parent schema.GroupVersion
 	if inf == nil || inf.IsStopped() || !inf.HasSynced() {
 		return nil, false
 	}
+	// A metadata informer has no revision index, and a missing index lists as empty.
+	if _, indexed := inf.GetIndexer().GetIndexers()[graphRevisionIndex]; !indexed {
+		return nil, false
+	}
 	refs := sets.New[int64]()
 	for _, value := range inf.GetIndexer().ListIndexFuncValues(graphRevisionIndex) {
 		rev, err := strconv.ParseInt(value, 10, 64)

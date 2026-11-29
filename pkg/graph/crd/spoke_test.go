@@ -26,7 +26,11 @@ import (
 	"github.com/kubernetes-sigs/kro/pkg/features"
 )
 
-func objectSchema(properties map[string]extv1.JSONSchemaProps) extv1.JSONSchemaProps {
+func objectSchema(fields ...string) extv1.JSONSchemaProps {
+	properties := make(map[string]extv1.JSONSchemaProps, len(fields))
+	for _, field := range fields {
+		properties[field] = extv1.JSONSchemaProps{Type: "string"}
+	}
 	return extv1.JSONSchemaProps{Type: "object", Properties: properties}
 }
 
@@ -35,13 +39,28 @@ func hubCRD(t *testing.T, apiVersion string) *extv1.CustomResourceDefinition {
 	t.Helper()
 	crd, err := SynthesizeCRD(
 		"kro.run", apiVersion, "Widget",
-		objectSchema(map[string]extv1.JSONSchemaProps{"name": {Type: "string"}}),
+		objectSchema("name"),
 		extv1.JSONSchemaProps{},
 		false,
 		extv1.NamespaceScoped,
 		&v1alpha1.Schema{},
 	)
 	require.NoError(t, err)
+	return crd
+}
+
+// appendSpoke appends previous to crd with the spec schema of the hub.
+func appendSpoke(crd *extv1.CustomResourceDefinition, previous v1alpha1.PreviousSchemaVersion, status *extv1.JSONSchemaProps) error {
+	return AppendSpokeVersion(crd, previous, objectSchema("name"), status, &v1alpha1.Schema{})
+}
+
+// crdWithSpokeStatus is a v1beta1 hub with a v1alpha1 spoke declaring the
+// given status, after the hub status "endpoint" has been set on the CRD.
+func crdWithSpokeStatus(t *testing.T, declared *extv1.JSONSchemaProps) *extv1.CustomResourceDefinition {
+	t.Helper()
+	crd := hubCRD(t, "v1beta1")
+	require.NoError(t, appendSpoke(crd, v1alpha1.PreviousSchemaVersion{APIVersion: "v1alpha1"}, declared))
+	SetCRDStatus(crd, objectSchema("endpoint"), true)
 	return crd
 }
 
@@ -97,9 +116,8 @@ func TestAppendSpokeVersion(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			crd := hubCRD(t, "v1beta1")
-			spec := objectSchema(map[string]extv1.JSONSchemaProps{"name": {Type: "string"}})
 
-			require.NoError(t, AppendSpokeVersion(crd, tt.previous, spec, nil, &v1alpha1.Schema{}))
+			require.NoError(t, appendSpoke(crd, tt.previous, nil))
 
 			require.Len(t, crd.Spec.Versions, 2)
 			hub := crd.Spec.Versions[0]
@@ -124,30 +142,19 @@ func TestAppendSpokeVersion(t *testing.T) {
 
 func TestAppendSpokeVersionRejectsDuplicates(t *testing.T) {
 	crd := hubCRD(t, "v1beta1")
-	spec := objectSchema(map[string]extv1.JSONSchemaProps{"name": {Type: "string"}})
 
-	require.Error(t, AppendSpokeVersion(crd,
-		v1alpha1.PreviousSchemaVersion{APIVersion: "v1beta1"}, spec, nil, &v1alpha1.Schema{}))
+	require.Error(t, appendSpoke(crd, v1alpha1.PreviousSchemaVersion{APIVersion: "v1beta1"}, nil))
 	assert.Len(t, crd.Spec.Versions, 1)
 
-	require.NoError(t, AppendSpokeVersion(crd,
-		v1alpha1.PreviousSchemaVersion{APIVersion: "v1alpha1"}, spec, nil, &v1alpha1.Schema{}))
-	err := AppendSpokeVersion(crd,
-		v1alpha1.PreviousSchemaVersion{APIVersion: "v1alpha1"}, spec, nil, &v1alpha1.Schema{})
+	require.NoError(t, appendSpoke(crd, v1alpha1.PreviousSchemaVersion{APIVersion: "v1alpha1"}, nil))
+	err := appendSpoke(crd, v1alpha1.PreviousSchemaVersion{APIVersion: "v1alpha1"}, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "already present")
 	assert.Len(t, crd.Spec.Versions, 2)
 }
 
 func TestSetCRDStatusFillsSpokePlaceholder(t *testing.T) {
-	crd := hubCRD(t, "v1beta1")
-	spec := objectSchema(map[string]extv1.JSONSchemaProps{"name": {Type: "string"}})
-	require.NoError(t, AppendSpokeVersion(crd,
-		v1alpha1.PreviousSchemaVersion{APIVersion: "v1alpha1"}, spec, nil, &v1alpha1.Schema{}))
-
-	SetCRDStatus(crd, objectSchema(map[string]extv1.JSONSchemaProps{
-		"endpoint": {Type: "string"},
-	}), true)
+	crd := crdWithSpokeStatus(t, nil)
 
 	hubStatus := crd.Spec.Versions[0].Schema.OpenAPIV3Schema.Properties["status"]
 	spokeStatus := crd.Spec.Versions[1].Schema.OpenAPIV3Schema.Properties["status"]
@@ -162,15 +169,8 @@ func TestSetCRDStatusFillsSpokePlaceholder(t *testing.T) {
 }
 
 func TestSetCRDStatusKeepsDeclaredSpokeStatus(t *testing.T) {
-	crd := hubCRD(t, "v1beta1")
-	spec := objectSchema(map[string]extv1.JSONSchemaProps{"name": {Type: "string"}})
-	declared := objectSchema(map[string]extv1.JSONSchemaProps{"phase": {Type: "string"}})
-	require.NoError(t, AppendSpokeVersion(crd,
-		v1alpha1.PreviousSchemaVersion{APIVersion: "v1alpha1"}, spec, &declared, &v1alpha1.Schema{}))
-
-	SetCRDStatus(crd, objectSchema(map[string]extv1.JSONSchemaProps{
-		"endpoint": {Type: "string"},
-	}), true)
+	declared := objectSchema("phase")
+	crd := crdWithSpokeStatus(t, &declared)
 
 	spokeStatus := crd.Spec.Versions[1].Schema.OpenAPIV3Schema.Properties["status"]
 	assert.Contains(t, spokeStatus.Properties, "phase")
@@ -186,14 +186,7 @@ func TestSetCRDStatusGraphRevisionFields(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			featuregatetesting.SetFeatureGateDuringTest(t, features.FeatureGate, features.GraphRevisionPinning, enabled)
 
-			crd := hubCRD(t, "v1beta1")
-			spec := objectSchema(map[string]extv1.JSONSchemaProps{"name": {Type: "string"}})
-			require.NoError(t, AppendSpokeVersion(crd,
-				v1alpha1.PreviousSchemaVersion{APIVersion: "v1alpha1"}, spec, nil, &v1alpha1.Schema{}))
-
-			SetCRDStatus(crd, objectSchema(map[string]extv1.JSONSchemaProps{
-				"endpoint": {Type: "string"},
-			}), true)
+			crd := crdWithSpokeStatus(t, nil)
 
 			for _, version := range crd.Spec.Versions {
 				status := version.Schema.OpenAPIV3Schema.Properties["status"]

@@ -211,6 +211,7 @@ func (r *ResourceGraphDefinitionReconciler) reconcileResourceGraphDefinition(
 	resolutionResult = graphRevisionResolutionResultServe
 
 	if !migrationDone {
+		r.migrationPolls.Store(rgd.UID, servingState{latestRevisionView.RuntimeEntry.CompiledGraph, rgd.Generation})
 		return ctrl.Result{RequeueAfter: r.cfg.ProgressRequeueDelay}, topologicalOrder, resourcesInfo, nil
 	}
 	return ctrl.Result{}, topologicalOrder, resourcesInfo, nil
@@ -400,10 +401,19 @@ func (r *ResourceGraphDefinitionReconciler) ensureResourceGraphDefinitionControl
 	processedRGD *graph.Graph,
 	instanceLabeler metadata.Labeler,
 ) error {
+	gvr := processedRGD.Instance.Meta.GVR
+
+	// Register reconciles every instance again, which a pass that only polls a
+	// pending storage migration must not do.
+	if polled, ok := r.migrationPolls.LoadAndDelete(rgd.UID); ok && polled == (servingState{processedRGD, rgd.Generation}) {
+		if registered, ok := r.registeredGVR(rgd.UID); ok && registered == gvr {
+			return nil
+		}
+	}
+
 	controller := r.setupMicroController(rgd, processedRGD, instanceLabeler)
 
 	ctrl.LoggerFrom(ctx).V(1).Info("reconciling resource graph definition micro controller")
-	gvr := processedRGD.Instance.Meta.GVR
 
 	// A hub version move changes the GVR instances are served under. The old
 	// GVR has to stop being watched, or kro keeps reconciling through a
@@ -423,6 +433,12 @@ func (r *ResourceGraphDefinitionReconciler) ensureResourceGraphDefinitionControl
 	}
 	r.registeredControllers.Store(rgd.UID, gvr)
 	return nil
+}
+
+// servingState is what an instance controller is built from.
+type servingState struct {
+	graph      *graph.Graph
+	generation int64
 }
 
 // registeredGVR returns the instance GVR currently registered for an RGD.

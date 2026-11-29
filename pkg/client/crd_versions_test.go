@@ -59,6 +59,22 @@ func stringProps(names ...string) map[string]v1.JSONSchemaProps {
 	return props
 }
 
+func nameWithDefault(value string) map[string]v1.JSONSchemaProps {
+	return map[string]v1.JSONSchemaProps{
+		"name": {Type: "string", Default: &v1.JSON{Raw: []byte(`"` + value + `"`)}},
+	}
+}
+
+// hubVersion is v1beta1 as the served storage version.
+func hubVersion(props ...string) v1.CustomResourceDefinitionVersion {
+	return crdVersion("v1beta1", true, true, stringProps(props...))
+}
+
+// spokeVersion is v1alpha1 served next to a hub.
+func spokeVersion(props ...string) v1.CustomResourceDefinitionVersion {
+	return crdVersion("v1alpha1", true, false, stringProps(props...))
+}
+
 // versionedCRD returns the shared test CRD with its version list replaced.
 func versionedCRD(versions ...v1.CustomResourceDefinitionVersion) *v1.CustomResourceDefinition {
 	crd := testCRD()
@@ -66,11 +82,16 @@ func versionedCRD(versions ...v1.CustomResourceDefinitionVersion) *v1.CustomReso
 	return crd
 }
 
+func withStoredVersions(crd *v1.CustomResourceDefinition, stored ...string) *v1.CustomResourceDefinition {
+	crd.Status.StoredVersions = stored
+	return crd
+}
+
 func TestEnsureVersionRules(t *testing.T) {
 	tests := []struct {
 		name     string
-		existing func() *v1.CustomResourceDefinition
-		desired  func() *v1.CustomResourceDefinition
+		existing *v1.CustomResourceDefinition
+		desired  *v1.CustomResourceDefinition
 		opts     EnsureOptions
 		wantErr  string
 		wantIs   error
@@ -78,47 +99,26 @@ func TestEnsureVersionRules(t *testing.T) {
 		verify   func(t *testing.T, got *v1.CustomResourceDefinition)
 	}{
 		{
-			name: "storage version may not move backwards",
-			existing: func() *v1.CustomResourceDefinition {
-				return versionedCRD(
-					crdVersion("v1beta1", true, true, stringProps("name")),
-					crdVersion("v1alpha1", true, false, stringProps("name")),
-				)
-			},
-			desired: func() *v1.CustomResourceDefinition {
-				return versionedCRD(
-					crdVersion("v1alpha1", true, true, stringProps("name")),
-					crdVersion("v1beta1", true, false, stringProps("name")),
-				)
-			},
+			name:     "storage version may not move backwards",
+			existing: versionedCRD(hubVersion("name"), spokeVersion("name")),
+			desired: versionedCRD(
+				crdVersion("v1alpha1", true, true, stringProps("name")),
+				crdVersion("v1beta1", true, false, stringProps("name")),
+			),
 			opts:    EnsureOptions{AllowBreakingChanges: true, MultiVersion: true},
 			wantErr: "schema.apiVersion may only move forward in Kubernetes version priority (current v1beta1, desired v1alpha1)",
 		},
 		{
-			name: "hub move is rejected without the multi-version gate",
-			existing: func() *v1.CustomResourceDefinition {
-				return versionedCRD(crdVersion("v1alpha1", true, true, stringProps("name")))
-			},
-			desired: func() *v1.CustomResourceDefinition {
-				return versionedCRD(
-					crdVersion("v1beta1", true, true, stringProps("name")),
-					crdVersion("v1alpha1", true, false, stringProps("name")),
-				)
-			},
-			wantErr: "schema.apiVersion is immutable (current v1alpha1, desired v1beta1)",
+			name:     "hub move is rejected without the multi-version gate",
+			existing: versionedCRD(crdVersion("v1alpha1", true, true, stringProps("name"))),
+			desired:  versionedCRD(hubVersion("name"), spokeVersion("name")),
+			wantErr:  "schema.apiVersion is immutable (current v1alpha1, desired v1beta1)",
 		},
 		{
-			name: "hub moves forward with the old version kept served",
-			existing: func() *v1.CustomResourceDefinition {
-				return versionedCRD(crdVersion("v1alpha1", true, true, stringProps("name")))
-			},
-			desired: func() *v1.CustomResourceDefinition {
-				return versionedCRD(
-					crdVersion("v1beta1", true, true, stringProps("name")),
-					crdVersion("v1alpha1", true, false, stringProps("name")),
-				)
-			},
-			opts: EnsureOptions{MultiVersion: true},
+			name:     "hub moves forward with the old version kept served",
+			existing: versionedCRD(crdVersion("v1alpha1", true, true, stringProps("name"))),
+			desired:  versionedCRD(hubVersion("name"), spokeVersion("name")),
+			opts:     EnsureOptions{MultiVersion: true},
 			verify: func(t *testing.T, got *v1.CustomResourceDefinition) {
 				require.Len(t, got.Spec.Versions, 2)
 				assert.Equal(t, "v1beta1", got.Spec.Versions[0].Name)
@@ -129,54 +129,24 @@ func TestEnsureVersionRules(t *testing.T) {
 			},
 		},
 		{
-			name: "removing a stored version is blocked",
-			existing: func() *v1.CustomResourceDefinition {
-				crd := versionedCRD(
-					crdVersion("v1beta1", true, true, stringProps("name")),
-					crdVersion("v1alpha1", true, false, stringProps("name")),
-				)
-				crd.Status.StoredVersions = []string{"v1alpha1", "v1beta1"}
-				return crd
-			},
-			desired: func() *v1.CustomResourceDefinition {
-				return versionedCRD(crdVersion("v1beta1", true, true, stringProps("name")))
-			},
-			opts:    EnsureOptions{MultiVersion: true},
-			wantIs:  ErrVersionRemovalBlocked,
-			wantErr: "still listed in status.storedVersions",
+			name:     "removing a stored version is blocked",
+			existing: withStoredVersions(versionedCRD(hubVersion("name"), spokeVersion("name")), "v1alpha1", "v1beta1"),
+			desired:  versionedCRD(hubVersion("name")),
+			opts:     EnsureOptions{MultiVersion: true},
+			wantIs:   ErrVersionRemovalBlocked,
+			wantErr:  "still listed in status.storedVersions",
 		},
 		{
-			name: "removing a stored version is not overridable",
-			existing: func() *v1.CustomResourceDefinition {
-				crd := versionedCRD(
-					crdVersion("v1beta1", true, true, stringProps("name")),
-					crdVersion("v1alpha1", true, false, stringProps("name")),
-				)
-				crd.Status.StoredVersions = []string{"v1alpha1", "v1beta1"}
-				return crd
-			},
-			desired: func() *v1.CustomResourceDefinition {
-				return versionedCRD(crdVersion("v1beta1", true, true, stringProps("name")))
-			},
-			opts:   EnsureOptions{MultiVersion: true, AllowBreakingChanges: true},
-			wantIs: ErrVersionRemovalBlocked,
+			name:     "removing a stored version is not overridable",
+			existing: withStoredVersions(versionedCRD(hubVersion("name"), spokeVersion("name")), "v1alpha1", "v1beta1"),
+			desired:  versionedCRD(hubVersion("name")),
+			opts:     EnsureOptions{MultiVersion: true, AllowBreakingChanges: true},
+			wantIs:   ErrVersionRemovalBlocked,
 		},
 		{
-			name: "unserving a version in use by a pinned revision is blocked",
-			existing: func() *v1.CustomResourceDefinition {
-				crd := versionedCRD(
-					crdVersion("v1beta1", true, true, stringProps("name")),
-					crdVersion("v1alpha1", true, false, stringProps("name")),
-				)
-				crd.Status.StoredVersions = []string{"v1beta1"}
-				return crd
-			},
-			desired: func() *v1.CustomResourceDefinition {
-				return versionedCRD(
-					crdVersion("v1beta1", true, true, stringProps("name")),
-					crdVersion("v1alpha1", false, false, stringProps("name")),
-				)
-			},
+			name:     "unserving a version in use by a pinned revision is blocked",
+			existing: withStoredVersions(versionedCRD(hubVersion("name"), spokeVersion("name")), "v1beta1"),
+			desired:  versionedCRD(hubVersion("name"), crdVersion("v1alpha1", false, false, stringProps("name"))),
 			opts: EnsureOptions{
 				MultiVersion:         true,
 				AllowBreakingChanges: true,
@@ -186,18 +156,9 @@ func TestEnsureVersionRules(t *testing.T) {
 			wantErr: "still used by a pinned graph revision",
 		},
 		{
-			name: "retiring an unused, unstored version is allowed",
-			existing: func() *v1.CustomResourceDefinition {
-				crd := versionedCRD(
-					crdVersion("v1beta1", true, true, stringProps("name")),
-					crdVersion("v1alpha1", true, false, stringProps("name")),
-				)
-				crd.Status.StoredVersions = []string{"v1beta1"}
-				return crd
-			},
-			desired: func() *v1.CustomResourceDefinition {
-				return versionedCRD(crdVersion("v1beta1", true, true, stringProps("name")))
-			},
+			name:     "retiring an unused, unstored version is allowed",
+			existing: withStoredVersions(versionedCRD(hubVersion("name"), spokeVersion("name")), "v1beta1"),
+			desired:  versionedCRD(hubVersion("name")),
 			opts: EnsureOptions{
 				MultiVersion:  true,
 				VersionsInUse: func() (sets.Set[string], error) { return sets.New[string](), nil },
@@ -208,83 +169,43 @@ func TestEnsureVersionRules(t *testing.T) {
 			},
 		},
 		{
-			name: "spoke dropping a served property is rejected",
-			existing: func() *v1.CustomResourceDefinition {
-				return versionedCRD(
-					crdVersion("v1beta1", true, true, stringProps("name", "size")),
-					crdVersion("v1alpha1", true, false, stringProps("name", "size")),
-				)
-			},
-			desired: func() *v1.CustomResourceDefinition {
-				return versionedCRD(
-					crdVersion("v1beta1", true, true, stringProps("name", "size")),
-					crdVersion("v1alpha1", true, false, stringProps("name")),
-				)
-			},
-			opts: EnsureOptions{MultiVersion: true},
+			name:     "spoke dropping a served property is rejected",
+			existing: versionedCRD(hubVersion("name", "size"), spokeVersion("name", "size")),
+			desired:  versionedCRD(hubVersion("name", "size"), spokeVersion("name")),
+			opts:     EnsureOptions{MultiVersion: true},
 			// A breaking edit to the version itself, not a mismatch with the hub.
 			wantNot: ErrSpokeSchemaMismatch,
 			wantErr: "differs incompatibly from the served schema",
 		},
 		{
-			name: "spoke dropping a served property is overridable",
-			existing: func() *v1.CustomResourceDefinition {
-				return versionedCRD(
-					crdVersion("v1beta1", true, true, stringProps("name", "size")),
-					crdVersion("v1alpha1", true, false, stringProps("name", "size")),
-				)
-			},
-			desired: func() *v1.CustomResourceDefinition {
-				return versionedCRD(
-					crdVersion("v1beta1", true, true, stringProps("name", "size")),
-					crdVersion("v1alpha1", true, false, stringProps("name")),
-				)
-			},
-			opts: EnsureOptions{MultiVersion: true, AllowBreakingChanges: true},
+			name:     "spoke dropping a served property is overridable",
+			existing: versionedCRD(hubVersion("name", "size"), spokeVersion("name", "size")),
+			desired:  versionedCRD(hubVersion("name", "size"), spokeVersion("name")),
+			opts:     EnsureOptions{MultiVersion: true, AllowBreakingChanges: true},
 			verify: func(t *testing.T, got *v1.CustomResourceDefinition) {
 				require.Len(t, got.Spec.Versions, 2)
 				assert.NotContains(t, got.Spec.Versions[1].Schema.OpenAPIV3Schema.Properties["spec"].Properties, "size")
 			},
 		},
 		{
-			name: "spoke that cannot be converted to the hub is rejected",
-			existing: func() *v1.CustomResourceDefinition {
-				return versionedCRD(crdVersion("v1alpha1", true, false, stringProps("name", "legacy")),
-					crdVersion("v1beta1", true, true, stringProps("name")))
-			},
-			desired: func() *v1.CustomResourceDefinition {
-				return versionedCRD(
-					crdVersion("v1beta1", true, true, stringProps("name")),
-					crdVersion("v1alpha1", true, false, stringProps("name", "legacy")),
-				)
-			},
-			opts:    EnsureOptions{MultiVersion: true},
-			wantIs:  ErrSpokeSchemaMismatch,
-			wantErr: "version v1alpha1 cannot be converted to v1beta1 without a conversion webhook",
+			name:     "spoke that cannot be converted to the hub is rejected",
+			existing: versionedCRD(spokeVersion("name", "legacy"), hubVersion("name")),
+			desired:  versionedCRD(hubVersion("name"), spokeVersion("name", "legacy")),
+			opts:     EnsureOptions{MultiVersion: true},
+			wantIs:   ErrSpokeSchemaMismatch,
+			wantErr:  "version v1alpha1 cannot be converted to v1beta1 without a conversion webhook",
 		},
 		{
-			name: "default change is rejected only when asked",
-			existing: func() *v1.CustomResourceDefinition {
-				return versionedCRD(crdVersion("v1alpha1", true, true, stringProps("name")))
-			},
-			desired: func() *v1.CustomResourceDefinition {
-				return versionedCRD(crdVersion("v1alpha1", true, true, map[string]v1.JSONSchemaProps{
-					"name": {Type: "string", Default: &v1.JSON{Raw: []byte(`"widget"`)}},
-				}))
-			},
-			opts:    EnsureOptions{RejectDefaultChanges: true},
-			wantErr: "default changes are not allowed with rollout strategy Manual",
+			name:     "default change is rejected only when asked",
+			existing: versionedCRD(crdVersion("v1alpha1", true, true, stringProps("name"))),
+			desired:  versionedCRD(crdVersion("v1alpha1", true, true, nameWithDefault("widget"))),
+			opts:     EnsureOptions{RejectDefaultChanges: true},
+			wantErr:  "default changes are not allowed with rollout strategy Manual",
 		},
 		{
-			name: "default change is accepted by default",
-			existing: func() *v1.CustomResourceDefinition {
-				return versionedCRD(crdVersion("v1alpha1", true, true, stringProps("name")))
-			},
-			desired: func() *v1.CustomResourceDefinition {
-				return versionedCRD(crdVersion("v1alpha1", true, true, map[string]v1.JSONSchemaProps{
-					"name": {Type: "string", Default: &v1.JSON{Raw: []byte(`"widget"`)}},
-				}))
-			},
+			name:     "default change is accepted by default",
+			existing: versionedCRD(crdVersion("v1alpha1", true, true, stringProps("name"))),
+			desired:  versionedCRD(crdVersion("v1alpha1", true, true, nameWithDefault("widget"))),
 			verify: func(t *testing.T, got *v1.CustomResourceDefinition) {
 				name := got.Spec.Versions[0].Schema.OpenAPIV3Schema.Properties["spec"].Properties["name"]
 				require.NotNil(t, name.Default)
@@ -295,10 +216,9 @@ func TestEnsureVersionRules(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			existing := tt.existing()
-			wrapper := newTestCRDWrapper(existing)
+			wrapper := newTestCRDWrapper(tt.existing)
 
-			err := wrapper.Ensure(context.Background(), *tt.desired(), tt.opts)
+			err := wrapper.Ensure(context.Background(), *tt.desired, tt.opts)
 
 			if tt.wantErr != "" || tt.wantIs != nil {
 				require.Error(t, err)
@@ -312,14 +232,14 @@ func TestEnsureVersionRules(t *testing.T) {
 					assert.NotErrorIs(t, err, tt.wantNot)
 				}
 				// A rejected update must not have touched the CRD.
-				got, getErr := wrapper.Get(context.Background(), existing.Name)
+				got, getErr := wrapper.Get(context.Background(), tt.existing.Name)
 				require.NoError(t, getErr)
-				assert.Equal(t, existing.Spec.Versions, got.Spec.Versions)
+				assert.Equal(t, tt.existing.Spec.Versions, got.Spec.Versions)
 				return
 			}
 
 			require.NoError(t, err)
-			got, err := wrapper.Get(context.Background(), existing.Name)
+			got, err := wrapper.Get(context.Background(), tt.existing.Name)
 			require.NoError(t, err)
 			tt.verify(t, got)
 		})
@@ -327,15 +247,11 @@ func TestEnsureVersionRules(t *testing.T) {
 }
 
 func TestEnsureBlockedRemovalWithoutVersionsInUseLookup(t *testing.T) {
-	existing := versionedCRD(
-		crdVersion("v1beta1", true, true, stringProps("name")),
-		crdVersion("v1alpha1", true, false, stringProps("name")),
-	)
-	existing.Status.StoredVersions = []string{"v1beta1"}
+	existing := withStoredVersions(versionedCRD(hubVersion("name"), spokeVersion("name")), "v1beta1")
 
 	called := 0
 	wrapper := newTestCRDWrapper(existing)
-	desired := versionedCRD(crdVersion("v1beta1", true, true, stringProps("name")))
+	desired := versionedCRD(hubVersion("name"))
 
 	err := wrapper.Ensure(context.Background(), *desired, EnsureOptions{
 		MultiVersion: true,
@@ -350,16 +266,15 @@ func TestEnsureBlockedRemovalWithoutVersionsInUseLookup(t *testing.T) {
 }
 
 func TestEnsureConsultsVersionsInUseOnceForANilSet(t *testing.T) {
-	existing := versionedCRD(
-		crdVersion("v1beta1", true, true, stringProps("name")),
-		crdVersion("v1alpha1", true, false, stringProps("name")),
+	existing := withStoredVersions(versionedCRD(
+		hubVersion("name"),
+		spokeVersion("name"),
 		crdVersion("v1alpha2", true, false, stringProps("name")),
-	)
-	existing.Status.StoredVersions = []string{"v1beta1"}
+	), "v1beta1")
 
 	called := 0
 	wrapper := newTestCRDWrapper(existing)
-	desired := versionedCRD(crdVersion("v1beta1", true, true, stringProps("name")))
+	desired := versionedCRD(hubVersion("name"))
 
 	err := wrapper.Ensure(context.Background(), *desired, EnsureOptions{
 		MultiVersion: true,
@@ -374,13 +289,6 @@ func TestEnsureConsultsVersionsInUseOnceForANilSet(t *testing.T) {
 }
 
 func TestEnsureNamesTheSameVersionOnEveryCall(t *testing.T) {
-	withDefault := func(value string) map[string]v1.JSONSchemaProps {
-		props := stringProps("name")
-		name := props["name"]
-		name.Default = &v1.JSON{Raw: []byte(`"` + value + `"`)}
-		props["name"] = name
-		return props
-	}
 	tests := []struct {
 		name     string
 		existing *v1.CustomResourceDefinition
@@ -405,12 +313,12 @@ func TestEnsureNamesTheSameVersionOnEveryCall(t *testing.T) {
 		{
 			name: "two versions with a default change under Manual",
 			existing: versionedCRD(
-				crdVersion("v1", true, true, withDefault("x")),
-				crdVersion("v1alpha1", true, false, withDefault("x")),
+				crdVersion("v1", true, true, nameWithDefault("x")),
+				crdVersion("v1alpha1", true, false, nameWithDefault("x")),
 			),
 			desired: versionedCRD(
-				crdVersion("v1", true, true, withDefault("y")),
-				crdVersion("v1alpha1", true, false, withDefault("y")),
+				crdVersion("v1", true, true, nameWithDefault("y")),
+				crdVersion("v1alpha1", true, false, nameWithDefault("y")),
 			),
 			opts:    EnsureOptions{RejectDefaultChanges: true},
 			wantErr: "version v1:",
@@ -429,11 +337,7 @@ func TestEnsureNamesTheSameVersionOnEveryCall(t *testing.T) {
 }
 
 func TestSetStoredVersions(t *testing.T) {
-	crd := versionedCRD(
-		crdVersion("v1beta1", true, true, stringProps("name")),
-		crdVersion("v1alpha1", true, false, stringProps("name")),
-	)
-	crd.Status.StoredVersions = []string{"v1alpha1", "v1beta1"}
+	crd := withStoredVersions(versionedCRD(hubVersion("name"), spokeVersion("name")), "v1alpha1", "v1beta1")
 
 	clientset := apiextensionsfake.NewSimpleClientset(crd)
 	wrapper := newCRDWrapper(CRDWrapperConfig{

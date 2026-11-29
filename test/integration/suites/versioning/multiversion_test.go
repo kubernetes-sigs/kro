@@ -31,40 +31,45 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	krov1alpha1 "github.com/kubernetes-sigs/kro/api/v1alpha1"
-	"github.com/kubernetes-sigs/kro/pkg/testutil/generator"
 )
 
 // hubSpec is the instance spec of the hub version used by these specs.
 var hubSpec = map[string]any{"value": "string | default=\"hello\""}
 
-func multiVersionRGD(name, kind string) *krov1alpha1.ResourceGraphDefinition {
-	return generator.NewResourceGraphDefinition(name,
-		generator.WithSchema(
-			kind, "v1alpha1",
-			hubSpec,
-			map[string]any{"configMapName": "${cm.metadata.name}"},
-		),
-		generator.WithResource("cm", map[string]any{
-			"apiVersion": "v1",
-			"kind":       "ConfigMap",
-			"metadata": map[string]any{
-				"name":      "${schema.metadata.name}-cm",
-				"namespace": "${schema.metadata.namespace}",
-			},
-			"data": map[string]any{"value": "${schema.spec.value}"},
-		}, nil, nil),
-	)
+func previousVersion(apiVersion string, spec map[string]any) krov1alpha1.PreviousSchemaVersion {
+	return krov1alpha1.PreviousSchemaVersion{APIVersion: apiVersion, Spec: toRawExtension(spec)}
+}
+
+// schemaVersions is an RGD edit that sets the hub version and replaces the
+// previous versions.
+func schemaVersions(hub string, previous ...krov1alpha1.PreviousSchemaVersion) func(*krov1alpha1.ResourceGraphDefinition) {
+	return func(rgd *krov1alpha1.ResourceGraphDefinition) {
+		rgd.Spec.Schema.APIVersion = hub
+		rgd.Spec.Schema.PreviousVersions = previous
+	}
 }
 
 // updateRGD applies mutate to the live RGD, retrying on conflict.
-func updateRGD(ctx SpecContext, name string, mutate func(*krov1alpha1.ResourceGraphDefinition)) {
+func updateRGD(ctx SpecContext, cl client.Client, name string, mutate func(*krov1alpha1.ResourceGraphDefinition)) {
 	GinkgoHelper()
 	Eventually(func(g Gomega, ctx SpecContext) {
 		rgd := &krov1alpha1.ResourceGraphDefinition{}
-		g.Expect(env.Client.Get(ctx, types.NamespacedName{Name: name}, rgd)).To(Succeed())
+		g.Expect(cl.Get(ctx, types.NamespacedName{Name: name}, rgd)).To(Succeed())
 		mutate(rgd)
-		g.Expect(env.Client.Update(ctx, rgd)).To(Succeed())
+		g.Expect(cl.Update(ctx, rgd)).To(Succeed())
 	}, 30*time.Second, 250*time.Millisecond).WithContext(ctx).Should(Succeed())
+}
+
+// createInstance creates an instance and waits for its ConfigMap.
+func createInstance(ctx SpecContext, kind, namespace, name string) *unstructured.Unstructured {
+	GinkgoHelper()
+	instance := newInstance(kind, namespace, name)
+	Expect(env.Client.Create(ctx, instance)).To(Succeed())
+	cmKey := types.NamespacedName{Namespace: namespace, Name: name + "-cm"}
+	Eventually(func(g Gomega, ctx SpecContext) {
+		g.Expect(env.Client.Get(ctx, cmKey, &corev1.ConfigMap{})).To(Succeed())
+	}, 60*time.Second, 250*time.Millisecond).WithContext(ctx).Should(Succeed())
+	return instance
 }
 
 // expectUpdateRejected applies mutate to the RGD and expects the API server
@@ -147,29 +152,13 @@ var _ = Describe("MultiVersion", func() {
 
 	It("moves the hub forward, keeps serving the previous version and migrates storage", func(ctx SpecContext) {
 		kind := "HubMoveApp"
-		rgd := multiVersionRGD("test-hub-move-"+rand.String(5), kind)
-		Expect(env.Client.Create(ctx, rgd)).To(Succeed())
-		DeferCleanup(func(ctx SpecContext) {
-			Expect(client.IgnoreNotFound(env.Client.Delete(ctx, rgd))).To(Succeed())
-		})
-		waitForRGDActive(ctx, rgd)
-
-		instance := newInstance(kind, namespace, "legacy")
-		Expect(env.Client.Create(ctx, instance)).To(Succeed())
-		Eventually(func(g Gomega, ctx SpecContext) {
-			cm := &corev1.ConfigMap{}
-			g.Expect(env.Client.Get(ctx, types.NamespacedName{Namespace: namespace, Name: "legacy-cm"}, cm)).To(Succeed())
-		}, 60*time.Second, 250*time.Millisecond).WithContext(ctx).Should(Succeed())
+		rgd := configMapRGD("test-hub-move-"+rand.String(5), kind, nil)
+		createRGD(ctx, rgd)
+		createInstance(ctx, kind, namespace, "legacy")
 
 		// Move the hub to v1beta1, keeping v1alpha1 as a served spoke.
-		updateRGD(ctx, rgd.Name, func(live *krov1alpha1.ResourceGraphDefinition) {
-			live.Spec.Schema.APIVersion = "v1beta1"
-			live.Spec.Schema.PreviousVersions = []krov1alpha1.PreviousSchemaVersion{{
-				APIVersion: "v1alpha1",
-				Spec:       toRawExtension(hubSpec),
-			}}
-		})
-		waitForRGDActive(ctx, rgd)
+		updateRGD(ctx, env.Client, rgd.Name, schemaVersions("v1beta1", previousVersion("v1alpha1", hubSpec)))
+		waitForRGDActive(ctx, env.Client, rgd)
 
 		Eventually(func(g Gomega, ctx SpecContext) {
 			crd := instanceCRD(g, ctx, kind)
@@ -179,15 +168,18 @@ var _ = Describe("MultiVersion", func() {
 			g.Expect(crd.Spec.Conversion.Strategy).To(Equal(apiextensionsv1.NoneConverter))
 		}, 60*time.Second, 250*time.Millisecond).WithContext(ctx).Should(Succeed())
 
-		// The object created as v1alpha1 is readable as v1beta1 and keeps
-		// reconciling under the new hub.
-		Eventually(func(g Gomega, ctx SpecContext) {
+		getBeta := func(g Gomega, ctx SpecContext) *unstructured.Unstructured {
 			beta := &unstructured.Unstructured{}
-			beta.SetGroupVersionKind(instance.GroupVersionKind())
 			beta.SetAPIVersion("kro.run/v1beta1")
 			beta.SetKind(kind)
 			g.Expect(env.Client.Get(ctx, types.NamespacedName{Namespace: namespace, Name: "legacy"}, beta)).To(Succeed())
-			value, found, err := unstructured.NestedString(beta.Object, "spec", "value")
+			return beta
+		}
+
+		// The object created as v1alpha1 is readable as v1beta1 and keeps
+		// reconciling under the new hub.
+		Eventually(func(g Gomega, ctx SpecContext) {
+			value, found, err := unstructured.NestedString(getBeta(g, ctx).Object, "spec", "value")
 			g.Expect(err).NotTo(HaveOccurred())
 			g.Expect(found).To(BeTrue())
 			g.Expect(value).To(Equal("hello"))
@@ -196,10 +188,7 @@ var _ = Describe("MultiVersion", func() {
 		// It is not stuck in an error either: an edit made through the new hub
 		// reaches the ConfigMap.
 		Eventually(func(g Gomega, ctx SpecContext) {
-			beta := &unstructured.Unstructured{}
-			beta.SetAPIVersion("kro.run/v1beta1")
-			beta.SetKind(kind)
-			g.Expect(env.Client.Get(ctx, types.NamespacedName{Namespace: namespace, Name: "legacy"}, beta)).To(Succeed())
+			beta := getBeta(g, ctx)
 			g.Expect(unstructured.SetNestedField(beta.Object, "moved", "spec", "value")).To(Succeed())
 			g.Expect(env.Client.Update(ctx, beta)).To(Succeed())
 		}, 30*time.Second, 250*time.Millisecond).WithContext(ctx).Should(Succeed())
@@ -208,11 +197,7 @@ var _ = Describe("MultiVersion", func() {
 			g.Expect(env.Client.Get(ctx, types.NamespacedName{Namespace: namespace, Name: "legacy-cm"}, cm)).To(Succeed())
 			g.Expect(cm.Data).To(HaveKeyWithValue("value", "moved"))
 
-			beta := &unstructured.Unstructured{}
-			beta.SetAPIVersion("kro.run/v1beta1")
-			beta.SetKind(kind)
-			g.Expect(env.Client.Get(ctx, types.NamespacedName{Namespace: namespace, Name: "legacy"}, beta)).To(Succeed())
-			state, _, _ := unstructured.NestedString(beta.Object, "status", "state")
+			state, _, _ := unstructured.NestedString(getBeta(g, ctx).Object, "status", "state")
 			g.Expect(state).To(Equal("ACTIVE"))
 		}, 60*time.Second, 250*time.Millisecond).WithContext(ctx).Should(Succeed())
 
@@ -223,9 +208,7 @@ var _ = Describe("MultiVersion", func() {
 		}, 90*time.Second, 500*time.Millisecond).WithContext(ctx).Should(Succeed())
 
 		// Once nothing is stored under v1alpha1, it can be dropped.
-		updateRGD(ctx, rgd.Name, func(live *krov1alpha1.ResourceGraphDefinition) {
-			live.Spec.Schema.PreviousVersions = nil
-		})
+		updateRGD(ctx, env.Client, rgd.Name, schemaVersions("v1beta1"))
 		Eventually(func(g Gomega, ctx SpecContext) {
 			crd := instanceCRD(g, ctx, kind)
 			g.Expect(servedVersionsOf(crd)).To(ConsistOf("v1beta1"))
@@ -234,73 +217,41 @@ var _ = Describe("MultiVersion", func() {
 
 	It("retires a previous version that objects are still stored under", func(ctx SpecContext) {
 		kind := "RetireRaceApp"
-		rgd := multiVersionRGD("test-retire-race-"+rand.String(5), kind)
-		Expect(env.Client.Create(ctx, rgd)).To(Succeed())
-		DeferCleanup(func(ctx SpecContext) {
-			Expect(client.IgnoreNotFound(env.Client.Delete(ctx, rgd))).To(Succeed())
-		})
-		waitForRGDActive(ctx, rgd)
+		rgd := configMapRGD("test-retire-race-"+rand.String(5), kind, nil)
+		createRGD(ctx, rgd)
+		createInstance(ctx, kind, namespace, "stored-as-alpha")
 
-		instance := newInstance(kind, namespace, "stored-as-alpha")
-		Expect(env.Client.Create(ctx, instance)).To(Succeed())
-		Eventually(func(g Gomega, ctx SpecContext) {
-			cm := &corev1.ConfigMap{}
-			g.Expect(env.Client.Get(ctx, types.NamespacedName{Namespace: namespace, Name: "stored-as-alpha-cm"}, cm)).To(Succeed())
-		}, 60*time.Second, 250*time.Millisecond).WithContext(ctx).Should(Succeed())
-
-		// Move the hub, then retire the old version as soon as the CRD serves
-		// the new one — without waiting for the storage migration. The retire
-		// is rejected while objects are still stored under v1alpha1, and the
-		// migration, which runs even while the edit is blocked, is what
-		// unblocks it.
-		updateRGD(ctx, rgd.Name, func(live *krov1alpha1.ResourceGraphDefinition) {
-			live.Spec.Schema.APIVersion = "v1beta1"
-			live.Spec.Schema.PreviousVersions = []krov1alpha1.PreviousSchemaVersion{{
-				APIVersion: "v1alpha1",
-				Spec:       toRawExtension(hubSpec),
-			}}
-		})
+		// Retire the old version as soon as the CRD serves the new one. The
+		// storage migration runs while that edit is blocked, and unblocks it.
+		updateRGD(ctx, env.Client, rgd.Name, schemaVersions("v1beta1", previousVersion("v1alpha1", hubSpec)))
 		Eventually(func(g Gomega, ctx SpecContext) {
 			crd := instanceCRD(g, ctx, kind)
 			g.Expect(servedVersionsOf(crd)).To(ConsistOf("v1beta1", "v1alpha1"))
 		}, 60*time.Second, 100*time.Millisecond).WithContext(ctx).Should(Succeed())
 
-		updateRGD(ctx, rgd.Name, func(live *krov1alpha1.ResourceGraphDefinition) {
-			live.Spec.Schema.PreviousVersions = nil
-		})
+		updateRGD(ctx, env.Client, rgd.Name, schemaVersions("v1beta1"))
 
 		Eventually(func(g Gomega, ctx SpecContext) {
 			crd := instanceCRD(g, ctx, kind)
 			g.Expect(servedVersionsOf(crd)).To(ConsistOf("v1beta1"))
 			g.Expect(crd.Status.StoredVersions).To(Equal([]string{"v1beta1"}))
 		}, 120*time.Second, 500*time.Millisecond).WithContext(ctx).Should(Succeed())
-		waitForRGDActive(ctx, rgd)
+		waitForRGDActive(ctx, env.Client, rgd)
 	})
 
 	It("rejects moving the hub without keeping the old one as a previous version", func(ctx SpecContext) {
 		kind := "DropHubApp"
-		rgd := multiVersionRGD("test-drop-hub-"+rand.String(5), kind)
-		Expect(env.Client.Create(ctx, rgd)).To(Succeed())
-		DeferCleanup(func(ctx SpecContext) {
-			Expect(client.IgnoreNotFound(env.Client.Delete(ctx, rgd))).To(Succeed())
-		})
-		waitForRGDActive(ctx, rgd)
+		rgd := configMapRGD("test-drop-hub-"+rand.String(5), kind, nil)
+		createRGD(ctx, rgd)
 
 		// The old hub is always listed in status.storedVersions, so this edit
 		// could never be applied. The API server refuses it up front.
-		expectUpdateRejected(ctx, rgd.Name, func(live *krov1alpha1.ResourceGraphDefinition) {
-			live.Spec.Schema.APIVersion = "v1beta1"
-		}, "apiVersion may only change when its previous value is listed under previousVersions")
+		expectUpdateRejected(ctx, rgd.Name, schemaVersions("v1beta1"),
+			"apiVersion may only change when its previous value is listed under previousVersions")
 
 		// Declaring the old hub as a previous version in the same edit is accepted.
-		updateRGD(ctx, rgd.Name, func(live *krov1alpha1.ResourceGraphDefinition) {
-			live.Spec.Schema.APIVersion = "v1beta1"
-			live.Spec.Schema.PreviousVersions = []krov1alpha1.PreviousSchemaVersion{{
-				APIVersion: "v1alpha1",
-				Spec:       toRawExtension(hubSpec),
-			}}
-		})
-		waitForRGDActive(ctx, rgd)
+		updateRGD(ctx, env.Client, rgd.Name, schemaVersions("v1beta1", previousVersion("v1alpha1", hubSpec)))
+		waitForRGDActive(ctx, env.Client, rgd)
 		Eventually(func(g Gomega, ctx SpecContext) {
 			crd := instanceCRD(g, ctx, kind)
 			g.Expect(storageVersionOf(crd)).To(Equal("v1beta1"))
@@ -309,60 +260,28 @@ var _ = Describe("MultiVersion", func() {
 
 	It("rejects a breaking edit to a previous version and a previous version the hub cannot store", func(ctx SpecContext) {
 		kind := "SpokeDriftApp"
-		rgd := generator.NewResourceGraphDefinition("test-spoke-"+rand.String(5),
-			generator.WithSchema(
-				kind, "v1beta1",
-				map[string]any{
-					"value": "string | default=\"hello\"",
-					"extra": "string | default=\"present\"",
-				},
-				map[string]any{"configMapName": "${cm.metadata.name}"},
-			),
-			generator.WithResource("cm", map[string]any{
-				"apiVersion": "v1",
-				"kind":       "ConfigMap",
-				"metadata": map[string]any{
-					"name":      "${schema.metadata.name}-cm",
-					"namespace": "${schema.metadata.namespace}",
-				},
-				"data": map[string]any{"value": "${schema.spec.value}"},
-			}, nil, nil),
-		)
-		rgd.Spec.Schema.PreviousVersions = []krov1alpha1.PreviousSchemaVersion{{
-			APIVersion: "v1alpha1",
-			Spec: toRawExtension(map[string]any{
-				"value": "string | default=\"hello\"",
-				"extra": "string | default=\"present\"",
-			}),
-		}}
-		Expect(env.Client.Create(ctx, rgd)).To(Succeed())
-		DeferCleanup(func(ctx SpecContext) {
-			Expect(client.IgnoreNotFound(env.Client.Delete(ctx, rgd))).To(Succeed())
-		})
-		waitForRGDActive(ctx, rgd)
+		wideSpec := map[string]any{
+			"value": "string | default=\"hello\"",
+			"extra": "string | default=\"present\"",
+		}
+		rgd := configMapRGD("test-spoke-"+rand.String(5), kind, nil)
+		rgd.Spec.Schema.APIVersion = "v1beta1"
+		rgd.Spec.Schema.Spec = toRawExtension(wideSpec)
+		rgd.Spec.Schema.PreviousVersions = []krov1alpha1.PreviousSchemaVersion{previousVersion("v1alpha1", wideSpec)}
+		createRGD(ctx, rgd)
 
 		// Dropping a field from the spoke breaks its own clients, like any breaking change.
-		updateRGD(ctx, rgd.Name, func(live *krov1alpha1.ResourceGraphDefinition) {
-			live.Spec.Schema.PreviousVersions = []krov1alpha1.PreviousSchemaVersion{{
-				APIVersion: "v1alpha1",
-				Spec:       toRawExtension(map[string]any{"value": "string | default=\"hello\""}),
-			}}
-		})
+		updateRGD(ctx, env.Client, rgd.Name, schemaVersions("v1beta1", previousVersion("v1alpha1", hubSpec)))
 
 		message := expectKindUnready(ctx, rgd.Name, "Failed")
 		Expect(message).To(ContainSubstring("version v1alpha1 differs incompatibly"))
 
 		// A spoke field the hub does not declare cannot be stored.
-		updateRGD(ctx, rgd.Name, func(live *krov1alpha1.ResourceGraphDefinition) {
-			live.Spec.Schema.PreviousVersions = []krov1alpha1.PreviousSchemaVersion{{
-				APIVersion: "v1alpha1",
-				Spec: toRawExtension(map[string]any{
-					"value":  "string | default=\"hello\"",
-					"extra":  "string | default=\"present\"",
-					"legacy": "string | default=\"old\"",
-				}),
-			}}
-		})
+		updateRGD(ctx, env.Client, rgd.Name, schemaVersions("v1beta1", previousVersion("v1alpha1", map[string]any{
+			"value":  "string | default=\"hello\"",
+			"extra":  "string | default=\"present\"",
+			"legacy": "string | default=\"old\"",
+		})))
 
 		message = expectKindUnready(ctx, rgd.Name, "SpokeSchemaMismatch")
 		Expect(message).To(ContainSubstring("v1alpha1 cannot be converted to v1beta1"))
@@ -370,42 +289,16 @@ var _ = Describe("MultiVersion", func() {
 
 	It("rejects moving the hub backwards", func(ctx SpecContext) {
 		kind := "BackwardsApp"
-		rgd := generator.NewResourceGraphDefinition("test-backwards-"+rand.String(5),
-			generator.WithSchema(
-				kind, "v1beta1",
-				hubSpec,
-				map[string]any{"configMapName": "${cm.metadata.name}"},
-			),
-			generator.WithResource("cm", map[string]any{
-				"apiVersion": "v1",
-				"kind":       "ConfigMap",
-				"metadata": map[string]any{
-					"name":      "${schema.metadata.name}-cm",
-					"namespace": "${schema.metadata.namespace}",
-				},
-				"data": map[string]any{"value": "${schema.spec.value}"},
-			}, nil, nil),
-		)
-		Expect(env.Client.Create(ctx, rgd)).To(Succeed())
-		DeferCleanup(func(ctx SpecContext) {
-			Expect(client.IgnoreNotFound(env.Client.Delete(ctx, rgd))).To(Succeed())
-		})
-		waitForRGDActive(ctx, rgd)
+		rgd := configMapRGD("test-backwards-"+rand.String(5), kind, nil)
+		rgd.Spec.Schema.APIVersion = "v1beta1"
+		createRGD(ctx, rgd)
 
-		expectUpdateRejected(ctx, rgd.Name, func(live *krov1alpha1.ResourceGraphDefinition) {
-			live.Spec.Schema.APIVersion = "v1alpha1"
-			live.Spec.Schema.PreviousVersions = nil
-		}, "apiVersion may only change when its previous value is listed under previousVersions")
+		expectUpdateRejected(ctx, rgd.Name, schemaVersions("v1alpha1"),
+			"apiVersion may only change when its previous value is listed under previousVersions")
 
 		// Keeping the old hub as a previous version passes admission, and then
 		// fails the graph: a previous version may not outrank the hub.
-		updateRGD(ctx, rgd.Name, func(live *krov1alpha1.ResourceGraphDefinition) {
-			live.Spec.Schema.APIVersion = "v1alpha1"
-			live.Spec.Schema.PreviousVersions = []krov1alpha1.PreviousSchemaVersion{{
-				APIVersion: "v1beta1",
-				Spec:       toRawExtension(hubSpec),
-			}}
-		})
+		updateRGD(ctx, env.Client, rgd.Name, schemaVersions("v1alpha1", previousVersion("v1beta1", hubSpec)))
 
 		Eventually(func(g Gomega, ctx SpecContext) {
 			live := &krov1alpha1.ResourceGraphDefinition{}
@@ -425,40 +318,22 @@ var _ = Describe("MultiVersion", func() {
 		}, 3*time.Second, 1*time.Second).WithContext(ctx).Should(Succeed())
 
 		// The rejected edit can be taken back as it was made.
-		updateRGD(ctx, rgd.Name, func(live *krov1alpha1.ResourceGraphDefinition) {
-			live.Spec.Schema.APIVersion = "v1beta1"
-			live.Spec.Schema.PreviousVersions = nil
-		})
-		waitForRGDActive(ctx, rgd)
+		updateRGD(ctx, env.Client, rgd.Name, schemaVersions("v1beta1"))
+		waitForRGDActive(ctx, env.Client, rgd)
 	})
 
 	It("takes a rejected hub move back", func(ctx SpecContext) {
 		kind := "RevertMoveApp"
-		rgd := multiVersionRGD("test-revert-move-"+rand.String(5), kind)
-		Expect(env.Client.Create(ctx, rgd)).To(Succeed())
-		DeferCleanup(func(ctx SpecContext) {
-			Expect(client.IgnoreNotFound(env.Client.Delete(ctx, rgd))).To(Succeed())
-		})
-		waitForRGDActive(ctx, rgd)
-
-		instance := newInstance(kind, namespace, "app")
-		Expect(env.Client.Create(ctx, instance)).To(Succeed())
+		rgd := configMapRGD("test-revert-move-"+rand.String(5), kind, nil)
+		createRGD(ctx, rgd)
+		instance := createInstance(ctx, kind, namespace, "app")
 		cmKey := types.NamespacedName{Namespace: namespace, Name: "app-cm"}
-		Eventually(func(g Gomega, ctx SpecContext) {
-			g.Expect(env.Client.Get(ctx, cmKey, &corev1.ConfigMap{})).To(Succeed())
-		}, 60*time.Second, 250*time.Millisecond).WithContext(ctx).Should(Succeed())
 
 		// The previous version declares a field the new hub cannot store.
-		updateRGD(ctx, rgd.Name, func(live *krov1alpha1.ResourceGraphDefinition) {
-			live.Spec.Schema.APIVersion = "v1beta1"
-			live.Spec.Schema.PreviousVersions = []krov1alpha1.PreviousSchemaVersion{{
-				APIVersion: "v1alpha1",
-				Spec: toRawExtension(map[string]any{
-					"value":  "string | default=\"hello\"",
-					"legacy": "string | default=\"old\"",
-				}),
-			}}
-		})
+		updateRGD(ctx, env.Client, rgd.Name, schemaVersions("v1beta1", previousVersion("v1alpha1", map[string]any{
+			"value":  "string | default=\"hello\"",
+			"legacy": "string | default=\"old\"",
+		})))
 		expectKindUnready(ctx, rgd.Name, "SpokeSchemaMismatch")
 		Expect(env.Client.Delete(ctx, &corev1.ConfigMap{
 			ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "app-cm"},
@@ -466,11 +341,8 @@ var _ = Describe("MultiVersion", func() {
 
 		// Reverts and clears previous versions. This should be okay, because we want
 		// to be able to go back cleanly instead of blocking forever.
-		updateRGD(ctx, rgd.Name, func(live *krov1alpha1.ResourceGraphDefinition) {
-			live.Spec.Schema.APIVersion = "v1alpha1"
-			live.Spec.Schema.PreviousVersions = nil
-		})
-		waitForRGDActive(ctx, rgd)
+		updateRGD(ctx, env.Client, rgd.Name, schemaVersions("v1alpha1"))
+		waitForRGDActive(ctx, env.Client, rgd)
 
 		// The instance reconciles again under the restored hub.
 		Eventually(func(g Gomega, ctx SpecContext) {

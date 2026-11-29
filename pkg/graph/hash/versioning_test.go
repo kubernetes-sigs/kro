@@ -23,13 +23,14 @@ import (
 	"github.com/kubernetes-sigs/kro/api/v1alpha1"
 )
 
-func versionedSpec() v1alpha1.ResourceGraphDefinitionSpec {
+func versionedSpec(previous ...v1alpha1.PreviousSchemaVersion) v1alpha1.ResourceGraphDefinitionSpec {
 	return v1alpha1.ResourceGraphDefinitionSpec{
 		Schema: &v1alpha1.Schema{
-			Kind:       "App",
-			APIVersion: "v1beta1",
-			Group:      "kro.run",
-			Spec:       raw(`{"name":"string"}`),
+			Kind:             "App",
+			APIVersion:       "v1beta1",
+			Group:            "kro.run",
+			Spec:             raw(`{"name":"string"}`),
+			PreviousVersions: previous,
 		},
 		Resources: []*v1alpha1.Resource{
 			{ID: "config", Template: raw(`{"apiVersion":"v1","kind":"ConfigMap"}`)},
@@ -57,46 +58,21 @@ func TestSpecIgnoresRollout(t *testing.T) {
 }
 
 func TestSpecTracksPreviousVersions(t *testing.T) {
-	baseHash, err := Spec(versionedSpec())
-	require.NoError(t, err)
+	spoke := func(spec string) v1alpha1.PreviousSchemaVersion {
+		return v1alpha1.PreviousSchemaVersion{APIVersion: "v1alpha1", Spec: raw(spec)}
+	}
 
-	withSpoke := versionedSpec()
-	withSpoke.Schema.PreviousVersions = []v1alpha1.PreviousSchemaVersion{{
-		APIVersion: "v1alpha1",
-		Spec:       raw(`{"name":"string"}`),
-	}}
-	spokeHash, err := Spec(withSpoke)
-	require.NoError(t, err)
-	assert.NotEqual(t, baseHash, spokeHash)
+	withSpoke := versionedSpec(spoke(`{"name":"string"}`))
+	assertDifferentHashes(t, versionedSpec(), withSpoke)
 
 	// The spoke payload is normalized, so key order alone is not a change...
-	reordered := versionedSpec()
-	reordered.Schema.PreviousVersions = []v1alpha1.PreviousSchemaVersion{{
-		APIVersion: "v1alpha1",
-		Spec:       raw(`{"name":"string","size":"integer"}`),
-	}}
-	reorderedHash, err := Spec(reordered)
-	require.NoError(t, err)
-
-	sameContent := versionedSpec()
-	sameContent.Schema.PreviousVersions = []v1alpha1.PreviousSchemaVersion{{
-		APIVersion: "v1alpha1",
-		Spec:       raw(`{"size":"integer","name":"string"}`),
-	}}
-	sameContentHash, err := Spec(sameContent)
-	require.NoError(t, err)
-	assert.Equal(t, reorderedHash, sameContentHash)
+	reordered := versionedSpec(spoke(`{"name":"string","size":"integer"}`))
+	assertSameHash(t, reordered, versionedSpec(spoke(`{"size":"integer","name":"string"}`)))
 
 	// ... but an actual edit to a spoke is.
-	assert.NotEqual(t, spokeHash, reorderedHash)
+	assertDifferentHashes(t, withSpoke, reordered)
 
-	deprecated := versionedSpec()
-	deprecated.Schema.PreviousVersions = []v1alpha1.PreviousSchemaVersion{{
-		APIVersion: "v1alpha1",
-		Spec:       raw(`{"name":"string"}`),
-		Deprecated: true,
-	}}
-	deprecatedHash, err := Spec(deprecated)
-	require.NoError(t, err)
-	assert.NotEqual(t, spokeHash, deprecatedHash)
+	deprecated := spoke(`{"name":"string"}`)
+	deprecated.Deprecated = true
+	assertDifferentHashes(t, withSpoke, versionedSpec(deprecated))
 }

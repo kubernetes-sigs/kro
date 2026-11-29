@@ -20,14 +20,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"k8s.io/apimachinery/pkg/runtime"
 	featuregatetesting "k8s.io/component-base/featuregate/testing"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/release-utils/version"
 
 	internalv1alpha1 "github.com/kubernetes-sigs/kro/api/internal.kro.run/v1alpha1"
-	"github.com/kubernetes-sigs/kro/api/v1alpha1"
 	"github.com/kubernetes-sigs/kro/pkg/features"
 )
 
@@ -46,12 +44,8 @@ func TestUpdateStatusRecordsCELEnvironmentVersion(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			featuregatetesting.SetFeatureGateDuringTest(t, features.FeatureGate, features.GraphRevisionPinning, tt.gateEnabled)
 
-			scheme := runtime.NewScheme()
-			require.NoError(t, internalv1alpha1.AddToScheme(scheme))
-			require.NoError(t, v1alpha1.AddToScheme(scheme))
-
 			obj := newTestGraphRevision("cel-env")
-			cl := fake.NewClientBuilder().WithScheme(scheme).
+			cl := fake.NewClientBuilder().WithScheme(graphRevisionTestScheme(t)).
 				WithStatusSubresource(&internalv1alpha1.GraphRevision{}).
 				WithObjects(obj).Build()
 			reconciler := &GraphRevisionReconciler{Client: cl}

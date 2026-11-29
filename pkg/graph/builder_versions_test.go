@@ -67,60 +67,48 @@ func TestGraphBuilderPreviousVersions(t *testing.T) {
 	tests := []struct {
 		name     string
 		gateOn   bool
-		rgd      func() *krov1alpha1.ResourceGraphDefinition
+		rgd      *krov1alpha1.ResourceGraphDefinition
 		errMsg   string
 		validate func(t *testing.T, g *Graph)
 	}{
 		{
-			name: "previous versions require the feature gate",
-			rgd: func() *krov1alpha1.ResourceGraphDefinition {
-				return versionedRGD("v1beta1", nil, previousVersion("v1alpha1", specRaw, ""))
-			},
+			name:   "previous versions require the feature gate",
+			rgd:    versionedRGD("v1beta1", nil, previousVersion("v1alpha1", specRaw, "")),
 			errMsg: "schema.previousVersions requires the MultiVersionSchema feature gate to be enabled",
 		},
 		{
 			name:   "previous version equal to the hub is rejected",
 			gateOn: true,
-			rgd: func() *krov1alpha1.ResourceGraphDefinition {
-				return versionedRGD("v1beta1", nil, previousVersion("v1beta1", specRaw, ""))
-			},
+			rgd:    versionedRGD("v1beta1", nil, previousVersion("v1beta1", specRaw, "")),
 			errMsg: "must differ from schema.apiVersion",
 		},
 		{
 			name:   "previous version outranking the hub is rejected",
 			gateOn: true,
-			rgd: func() *krov1alpha1.ResourceGraphDefinition {
-				return versionedRGD("v1alpha1", nil, previousVersion("v1beta1", specRaw, ""))
-			},
+			rgd:    versionedRGD("v1alpha1", nil, previousVersion("v1beta1", specRaw, "")),
 			errMsg: "must have lower priority than schema.apiVersion v1alpha1",
 		},
 		{
 			name:   "duplicate previous versions are rejected",
 			gateOn: true,
-			rgd: func() *krov1alpha1.ResourceGraphDefinition {
-				return versionedRGD("v1beta1", nil,
-					previousVersion("v1alpha1", specRaw, ""),
-					previousVersion("v1alpha1", specRaw, ""),
-				)
-			},
+			rgd: versionedRGD("v1beta1", nil,
+				previousVersion("v1alpha1", specRaw, ""),
+				previousVersion("v1alpha1", specRaw, ""),
+			),
 			errMsg: "is declared more than once",
 		},
 		{
 			name:   "previous version status with an expression is rejected",
 			gateOn: true,
-			rgd: func() *krov1alpha1.ResourceGraphDefinition {
-				return versionedRGD("v1beta1", nil,
-					previousVersion("v1alpha1", specRaw, `{"name":"${config.metadata.name}"}`))
-			},
+			rgd: versionedRGD("v1beta1", nil,
+				previousVersion("v1alpha1", specRaw, `{"name":"${config.metadata.name}"}`)),
 			errMsg: "must declare types, not expressions",
 		},
 		{
 			name:   "valid previous version yields a two-version CRD",
 			gateOn: true,
-			rgd: func() *krov1alpha1.ResourceGraphDefinition {
-				return versionedRGD("v1beta1", nil,
-					previousVersion("v1alpha1", `{"name":"string"}`, `{"phase":"string"}`))
-			},
+			rgd: versionedRGD("v1beta1", nil,
+				previousVersion("v1alpha1", `{"name":"string"}`, `{"phase":"string"}`)),
 			validate: func(t *testing.T, g *Graph) {
 				require.NotNil(t, g.CRD)
 				require.Len(t, g.CRD.Spec.Versions, 2)
@@ -142,7 +130,7 @@ func TestGraphBuilderPreviousVersions(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			featuregatetesting.SetFeatureGateDuringTest(t, features.FeatureGate, features.MultiVersionSchema, tt.gateOn)
 
-			g, err := newUnitTestBuilder().NewResourceGraphDefinition(tt.rgd(), defaultRGDConfig)
+			g, err := newUnitTestBuilder().NewResourceGraphDefinition(tt.rgd, defaultRGDConfig)
 
 			if tt.errMsg != "" {
 				require.Error(t, err)

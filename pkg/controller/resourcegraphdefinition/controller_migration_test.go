@@ -21,7 +21,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-logr/logr"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -35,20 +34,22 @@ import (
 	kubefake "k8s.io/client-go/kubernetes/fake"
 	clienttesting "k8s.io/client-go/testing"
 	ctrl "sigs.k8s.io/controller-runtime"
-	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	featuregatetesting "k8s.io/component-base/featuregate/testing"
 
 	"github.com/kubernetes-sigs/kro/api/v1alpha1"
 	krofake "github.com/kubernetes-sigs/kro/pkg/client/fake"
 	"github.com/kubernetes-sigs/kro/pkg/features"
-	"github.com/kubernetes-sigs/kro/pkg/graph/revisions"
 	"github.com/kubernetes-sigs/kro/pkg/metadata"
 	"github.com/kubernetes-sigs/kro/pkg/metrics"
 	kwatch "github.com/kubernetes-sigs/kro/pkg/watch"
 )
 
 const migrationTestHub = "v1beta1"
+
+func migrationTestName() string {
+	return storageVersionMigrationName(migrationTestHub, "networks.example.io")
+}
 
 // migrationTestCRD is a two-version instance CRD that still stores objects
 // under the retired version.
@@ -84,9 +85,8 @@ func migrationTestRGD() *v1alpha1.ResourceGraphDefinition {
 	}
 }
 
-// newMigrationReconciler wires a reconciler whose cluster serves the storage
-// version migration API when serveMigrationAPI is set, with one instance
-// stored under the hub version and a registered parent watch for it.
+// newMigrationReconciler wires a reconciler with one instance stored under the
+// hub version. Its cluster serves the migration API when serveMigrationAPI is set.
 func newMigrationReconciler(
 	t testing.TB,
 	serveMigrationAPI bool,
@@ -94,8 +94,7 @@ func newMigrationReconciler(
 ) (*ResourceGraphDefinitionReconciler, *stubCRDManager, *dynamicfake.FakeDynamicClient) {
 	t.Helper()
 	// The kro rewrite pass reads instances from the parent informer, which
-	// only carries full objects — and therefore the seeded instance — when
-	// revision pinning is on.
+	// only carries the seeded instance in full when revision pinning is on.
 	featuregatetesting.SetFeatureGateDuringTest(t, features.FeatureGate, features.GraphRevisionPinning, true)
 
 	hubGVR := instanceGVRFor(migrationTestHub)
@@ -123,26 +122,22 @@ func newMigrationReconciler(
 	clientSet := krofake.NewFakeSet(dynamicClient)
 	clientSet.KubernetesClient = kubeClient
 
-	dc := newRunningDynamicControllerWithInstances(t, []runtime.Object{instance}, hubGVR)
+	dc := newRunningDynamicControllerWithInstances(t, hubGVR, instance)
 	require.NoError(t, dc.Register(context.Background(), hubGVR, func(context.Context, ctrl.Request) error { return nil }))
 
 	crdManager := &stubCRDManager{getReturn: migrationTestCRD()}
-	reconciler := &ResourceGraphDefinitionReconciler{
-		clientSet:         clientSet,
-		crdManager:        crdManager,
-		dynamicController: dc,
-		metadataLabeler:   metadata.NewKROMetaLabeler(),
-		cfg:               Config{StorageMigrationTimeout: time.Hour},
-	}
+	reconciler := newServingReconciler(t, crdManager, dc)
+	reconciler.clientSet = clientSet
+	reconciler.cfg.StorageMigrationTimeout = time.Hour
 	return reconciler, crdManager, dynamicClient
 }
 
-func migrationObject(name string, age time.Duration, conditionType string) *unstructured.Unstructured {
+func migrationObject(age time.Duration, conditionType string) *unstructured.Unstructured {
 	migration := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": storageVersionMigrationGroupVersion,
 		"kind":       "StorageVersionMigration",
 		"metadata": map[string]any{
-			"name":              name,
+			"name":              migrationTestName(),
 			"creationTimestamp": metav1.NewTime(time.Now().Add(-age)).UTC().Format(time.RFC3339),
 		},
 		"spec": map[string]any{
@@ -157,6 +152,10 @@ func migrationObject(name string, age time.Duration, conditionType string) *unst
 	return migration
 }
 
+func getMigration(dynamicClient *dynamicfake.FakeDynamicClient) (*unstructured.Unstructured, error) {
+	return dynamicClient.Resource(storageVersionMigrationGVR).Get(context.Background(), migrationTestName(), metav1.GetOptions{})
+}
+
 func TestStorageMigrationCreatesMigrationObject(t *testing.T) {
 	reconciler, crdManager, dynamicClient := newMigrationReconciler(t, true)
 
@@ -165,8 +164,7 @@ func TestStorageMigrationCreatesMigrationObject(t *testing.T) {
 	assert.False(t, done, "migration is still in flight")
 	assert.Empty(t, crdManager.storedVersions, "stored versions must not be trimmed before the migration finishes")
 
-	name := storageVersionMigrationName(migrationTestHub, "networks.example.io")
-	created, err := dynamicClient.Resource(storageVersionMigrationGVR).Get(context.Background(), name, metav1.GetOptions{})
+	created, err := getMigration(dynamicClient)
 	require.NoError(t, err)
 	resource, found, err := unstructured.NestedMap(created.Object, "spec", "resource")
 	require.NoError(t, err)
@@ -190,29 +188,26 @@ func TestStorageMigrationRemovesObjectWhenTheMigratorTrimsStoredVersions(t *test
 	assert.True(t, done)
 	assert.Empty(t, crdManager.storedVersions, "the migrator already trimmed, nothing to write")
 
-	name := storageVersionMigrationName(migrationTestHub, "networks.example.io")
-	_, err = dynamicClient.Resource(storageVersionMigrationGVR).Get(context.Background(), name, metav1.GetOptions{})
+	_, err = getMigration(dynamicClient)
 	assert.True(t, apierrors.IsNotFound(err), "the finished migration object is removed")
 }
 
 func TestStorageMigrationSucceeded(t *testing.T) {
-	name := storageVersionMigrationName(migrationTestHub, "networks.example.io")
 	reconciler, crdManager, dynamicClient := newMigrationReconciler(t, true,
-		migrationObject(name, time.Minute, "Succeeded"))
+		migrationObject(time.Minute, "Succeeded"))
 
 	done, err := reconciler.reconcileStorageMigration(context.Background(), migrationTestRGD())
 	require.NoError(t, err)
 	assert.True(t, done)
 	assert.Equal(t, []string{migrationTestHub}, crdManager.storedVersions["networks.example.io"])
 
-	_, err = dynamicClient.Resource(storageVersionMigrationGVR).Get(context.Background(), name, metav1.GetOptions{})
+	_, err = getMigration(dynamicClient)
 	assert.True(t, apierrors.IsNotFound(err), "a finished migration object is removed")
 }
 
 func TestStorageMigrationFallsBackWhenTheMigratorStalls(t *testing.T) {
-	name := storageVersionMigrationName(migrationTestHub, "networks.example.io")
 	reconciler, crdManager, dynamicClient := newMigrationReconciler(t, true,
-		migrationObject(name, time.Hour, ""))
+		migrationObject(time.Hour, ""))
 	reconciler.cfg.StorageMigrationTimeout = time.Minute
 
 	done, err := reconciler.reconcileStorageMigration(context.Background(), migrationTestRGD())
@@ -220,7 +215,7 @@ func TestStorageMigrationFallsBackWhenTheMigratorStalls(t *testing.T) {
 	assert.True(t, done, "kro migrates the objects itself once the migrator misses its deadline")
 	assert.Equal(t, []string{migrationTestHub}, crdManager.storedVersions["networks.example.io"])
 
-	_, err = dynamicClient.Resource(storageVersionMigrationGVR).Get(context.Background(), name, metav1.GetOptions{})
+	_, err = getMigration(dynamicClient)
 	assert.True(t, apierrors.IsNotFound(err), "the stalled migration object is removed")
 
 	// A later migration of the same CRD does not wait for the migrator again.
@@ -228,9 +223,8 @@ func TestStorageMigrationFallsBackWhenTheMigratorStalls(t *testing.T) {
 }
 
 func TestStorageMigrationWaitsWhileTheMigratorIsWithinItsDeadline(t *testing.T) {
-	name := storageVersionMigrationName(migrationTestHub, "networks.example.io")
 	reconciler, crdManager, _ := newMigrationReconciler(t, true,
-		migrationObject(name, time.Second, ""))
+		migrationObject(time.Second, ""))
 
 	done, err := reconciler.reconcileStorageMigration(context.Background(), migrationTestRGD())
 	require.NoError(t, err)
@@ -302,8 +296,7 @@ func TestStorageMigrationRetriesAFailedDiscovery(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, done, "migration is still in flight")
 
-	name := storageVersionMigrationName(migrationTestHub, "networks.example.io")
-	_, err = dynamicClient.Resource(storageVersionMigrationGVR).Get(context.Background(), name, metav1.GetOptions{})
+	_, err = getMigration(dynamicClient)
 	assert.NoError(t, err, "the cluster's migrator is used once discovery answers")
 }
 
@@ -325,7 +318,7 @@ func instancePatched(dynamicClient *dynamicfake.FakeDynamicClient, name string) 
 
 func TestStorageMigrationNoopWhenOnlyTheHubIsStored(t *testing.T) {
 	reconciler, crdManager, dynamicClient := newMigrationReconciler(t, true)
-	reconciler.crdManager.(*stubCRDManager).getReturn.Status.StoredVersions = []string{migrationTestHub}
+	crdManager.getReturn.Status.StoredVersions = []string{migrationTestHub}
 
 	done, err := reconciler.reconcileStorageMigration(context.Background(), migrationTestRGD())
 	require.NoError(t, err)
@@ -345,8 +338,6 @@ func TestReconcileDoesNotReenqueueInstancesWhilePollingAStorageMigration(t *test
 	rgd.Generation = 1
 	liveRevision, entry := newActiveGraphRevisionFixture(t, rgd, 1)
 	gvr := entry.CompiledGraph.Instance.Meta.GVR
-	registry := revisions.NewRegistry()
-	registry.Put(entry)
 
 	clientSet := krofake.NewFakeSet(dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
 		runtime.NewScheme(),
@@ -359,21 +350,11 @@ func TestReconcileDoesNotReenqueueInstancesWhilePollingAStorageMigration(t *test
 	}}
 	clientSet.KubernetesClient = kubeClient
 
-	cl := newTestClient(t, interceptor.Funcs{}, liveRevision)
-	reconciler := &ResourceGraphDefinitionReconciler{
-		Client:          cl,
-		apiReader:       cl,
-		metadataLabeler: metadata.NewKROMetaLabeler(),
-		rgBuilder:       newTestBuilder(),
-		dynamicController: newRunningDynamicControllerWithInstances(t,
-			[]runtime.Object{newInstance("one", 0, ""), newInstance("two", 0, "")}, gvr),
-		crdManager:        &stubCRDManager{getReturn: migrationTestCRD()},
-		clientSet:         clientSet,
-		instanceLogger:    logr.Discard(),
-		newEventRecorder:  newFakeEventRecorderFactory(),
-		revisionsRegistry: registry,
-		cfg:               Config{MaxGraphRevisions: 20, ProgressRequeueDelay: 3 * time.Second, StorageMigrationTimeout: time.Hour},
-	}
+	dc := newRunningDynamicControllerWithInstances(t, gvr, newInstance("one", 0, ""), newInstance("two", 0, ""))
+	reconciler := newServingReconciler(t, &stubCRDManager{getReturn: migrationTestCRD()}, dc, liveRevision)
+	reconciler.clientSet = clientSet
+	reconciler.revisionsRegistry.Put(entry)
+	reconciler.cfg.StorageMigrationTimeout = time.Hour
 
 	enqueued := metrics.DynInformerEventsTotal.WithLabelValues(gvr.String(), string(kwatch.EventUpdate))
 	before := testutil.ToFloat64(enqueued)

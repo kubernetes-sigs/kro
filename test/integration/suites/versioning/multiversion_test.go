@@ -322,6 +322,32 @@ var _ = Describe("MultiVersion", func() {
 		waitForRGDActive(ctx, env.Client, rgd)
 	})
 
+	It("rejects a hub move that changes a default while the strategy is Manual", func(ctx SpecContext) {
+		kind := "HeldDefaultApp"
+		rgd := manualRGD("test-held-default-"+rand.String(5), kind, nil)
+		createRGD(ctx, rgd)
+		createInstance(ctx, kind, namespace, "held")
+
+		// Held instances are stored under the hub too, so they would get its default.
+		updateRGD(ctx, env.Client, rgd.Name, func(rgd *krov1alpha1.ResourceGraphDefinition) {
+			schemaVersions("v1beta1", previousVersion("v1alpha1", hubSpec))(rgd)
+			rgd.Spec.Schema.Spec = toRawExtension(map[string]any{"value": "string | default=\"changed\""})
+		})
+
+		message := expectKindUnready(ctx, rgd.Name, "Failed")
+		Expect(message).To(ContainSubstring(
+			"default changes are not allowed with rollout strategy Manual: storage version v1alpha1 to v1beta1"))
+		Consistently(func(g Gomega, ctx SpecContext) {
+			g.Expect(storageVersionOf(instanceCRD(g, ctx, kind))).To(Equal("v1alpha1"))
+		}, 3*time.Second, 1*time.Second).WithContext(ctx).Should(Succeed())
+
+		updateRGD(ctx, env.Client, rgd.Name, func(rgd *krov1alpha1.ResourceGraphDefinition) {
+			schemaVersions("v1alpha1")(rgd)
+			rgd.Spec.Schema.Spec = toRawExtension(hubSpec)
+		})
+		waitForRGDActive(ctx, env.Client, rgd)
+	})
+
 	It("takes a rejected hub move back", func(ctx SpecContext) {
 		kind := "RevertMoveApp"
 		rgd := configMapRGD("test-revert-move-"+rand.String(5), kind, nil)

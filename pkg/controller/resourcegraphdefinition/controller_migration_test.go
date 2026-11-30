@@ -149,11 +149,16 @@ func migrationObject(age time.Duration, conditionType string) *unstructured.Unst
 		},
 	}}
 	if conditionType != "" {
-		_ = unstructured.SetNestedSlice(migration.Object, []any{
-			map[string]any{"type": conditionType, "status": "True", "message": "from test"},
-		}, "status", "conditions")
+		setMigrationCondition(migration, conditionType, age)
 	}
 	return migration
+}
+
+func setMigrationCondition(migration *unstructured.Unstructured, conditionType string, age time.Duration) {
+	_ = unstructured.SetNestedSlice(migration.Object, []any{map[string]any{
+		"type": conditionType, "status": "True", "message": "from test",
+		"lastTransitionTime": metav1.NewTime(time.Now().Add(-age)).UTC().Format(time.RFC3339),
+	}}, "status", "conditions")
 }
 
 func getMigration(dynamicClient *dynamicfake.FakeDynamicClient) (*unstructured.Unstructured, error) {
@@ -238,8 +243,9 @@ func TestStorageMigrationWaitsWhileTheMigratorIsWithinItsDeadline(t *testing.T) 
 }
 
 func TestStorageMigrationWaitsForARunningMigratorPastTheDeadline(t *testing.T) {
-	reconciler, crdManager, dynamicClient := newMigrationReconciler(t, true,
-		migrationObject(time.Hour, "Running"))
+	migration := migrationObject(2*runningStorageMigrationTimeout, "")
+	setMigrationCondition(migration, "Running", 10*time.Minute)
+	reconciler, crdManager, dynamicClient := newMigrationReconciler(t, true, migration)
 	reconciler.cfg.StorageMigrationTimeout = time.Minute
 
 	done, err := reconciler.reconcileStorageMigration(context.Background(), migrationTestRGD())
@@ -250,6 +256,20 @@ func TestStorageMigrationWaitsForARunningMigratorPastTheDeadline(t *testing.T) {
 
 	_, err = getMigration(dynamicClient)
 	assert.NoError(t, err, "a migration the migrator is working on is left alone")
+}
+
+func TestStorageMigrationFallsBackWhenARunningMigratorGoesSilent(t *testing.T) {
+	reconciler, crdManager, dynamicClient := newMigrationReconciler(t, true,
+		migrationObject(2*runningStorageMigrationTimeout, "Running"))
+
+	done, err := reconciler.reconcileStorageMigration(context.Background(), migrationTestRGD())
+	require.NoError(t, err)
+	assert.True(t, done, "kro migrates the objects itself once a running migration reports nothing new for too long")
+	assert.Equal(t, []string{migrationTestHub}, crdManager.storedVersions["networks.example.io"])
+
+	_, err = getMigration(dynamicClient)
+	assert.True(t, apierrors.IsNotFound(err), "the abandoned migration object is removed")
+	assert.True(t, reconciler.migrationStalled("networks.example.io"))
 }
 
 func TestStorageMigrationWithoutClusterAPI(t *testing.T) {

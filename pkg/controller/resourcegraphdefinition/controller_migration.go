@@ -49,6 +49,10 @@ const storageVersionMigrationGroupVersion = "storagemigration.k8s.io/v1"
 // migration that never reports would block every edit that retires a version.
 const defaultStorageMigrationTimeout = 2 * time.Minute
 
+// runningStorageMigrationTimeout bounds how long a migration may report Running
+// without finishing: the object reports no progress, so a migrator that died looks the same.
+const runningStorageMigrationTimeout = time.Hour
+
 // reconcileStorageMigration rewrites every instance that is still stored under
 // a retired version, so the old version can stop being served.
 //
@@ -181,7 +185,15 @@ func (r *ResourceGraphDefinitionReconciler) reconcileMigrationObject(
 		return r.rewriteInstances(ctx, crd, hub)
 	case "Running":
 		// The migrator has the migration; how long it takes grows with the instances.
-		return false, nil
+		running := time.Since(migrationRunningSince(existing))
+		if running < runningStorageMigrationTimeout {
+			return false, nil
+		}
+		log.Info("storage version migration did not finish; migrating through kro instead",
+			"name", migrationName, "running", running.String())
+		r.markMigrationStalled(crd.Name)
+		r.deleteStorageVersionMigration(ctx, migrationName)
+		return r.rewriteInstances(ctx, crd, hub)
 	default:
 		// A cluster can serve the API without running the migrator (the
 		// controller is gated separately), in which case the object never
@@ -348,6 +360,23 @@ func migrationState(migration *unstructured.Unstructured) (string, string) {
 		}
 	}
 	return state, ""
+}
+
+// migrationRunningSince returns when the migrator took the migration, falling
+// back to the object's creation when the condition carries no usable time.
+func migrationRunningSince(migration *unstructured.Unstructured) time.Time {
+	conditions, _, _ := unstructured.NestedSlice(migration.Object, "status", "conditions")
+	for _, raw := range conditions {
+		condition, _ := raw.(map[string]any)
+		if condition["type"] != "Running" {
+			continue
+		}
+		transitioned, _ := condition["lastTransitionTime"].(string)
+		if since, err := time.Parse(time.RFC3339, transitioned); err == nil {
+			return since
+		}
+	}
+	return migration.GetCreationTimestamp().Time
 }
 
 // storageVersionMigrationName builds a deterministic, length-bounded object

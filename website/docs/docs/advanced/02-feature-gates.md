@@ -220,7 +220,8 @@ kro migrates the stored objects — through the cluster's
 objects itself — and then trims `status.storedVersions` to the new hub. A
 cluster can serve that API without running the migrator: when nothing picks the
 migration up within `--rgd-storage-migration-timeout` (default 2 minutes), kro
-rewrites the objects itself.
+rewrites the objects itself. It does the same when a migration that was picked
+up has not finished after one hour.
 
 Moving the hub takes two edits. The first moves `schema.apiVersion` and lists
 the old hub under `schema.previousVersions`. The API server refuses an edit that

@@ -47,7 +47,7 @@ func (r *VersionsReport) HasChanges() bool {
 
 // CompareVersions compares two CRD version lists name by name. Versions
 // present on only one side are reported as added or removed; versions present
-// on both are compared with CompareAcrossVersions' per-version logic.
+// on both are compared with compareSameVersion.
 //
 // Comparison options, including WithConservativeComparison, are passed to
 // Compare.

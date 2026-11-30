@@ -182,6 +182,9 @@ config:
     maxCollectionDimensionSize: 10
     # Maximum number of GraphRevisions to retain per ResourceGraphDefinition
     maxGraphRevisions: 5
+    # How long to wait for the cluster's storage version migrator to pick a migration up
+    # before kro rewrites the stored instances itself
+    storageMigrationTimeout: 2m
   instance:
     # The fixed delay between delayed instance requeues while waiting for cluster state to settle.
     # Set to 0 to disable delayed requeues.

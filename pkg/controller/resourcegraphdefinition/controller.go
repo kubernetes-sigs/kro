@@ -62,8 +62,8 @@ type Config struct {
 	// projection so author conditions get the same execution bound as graph
 	// expressions rather than silently bypassing it.
 	CELCostLimit uint64
-	// StorageMigrationTimeout bounds how long kro waits for the cluster's
-	// storage version migrator before migrating stored objects itself.
+	// StorageMigrationTimeout bounds how long kro waits for the cluster's storage
+	// version migrator to pick a migration up before migrating stored objects itself.
 	// Zero means the package default (2 minutes).
 	StorageMigrationTimeout time.Duration
 	RGDConfig               graph.Config

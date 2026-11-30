@@ -97,6 +97,7 @@ func main() {
 		applyConcurrency              int
 		celCostLimit                  uint64
 		rgdProgressRequeueDelay       time.Duration
+		rgdStorageMigrationTimeout    time.Duration
 		leaderElectionLeaseDuration   time.Duration
 		leaderElectionRenewDeadline   time.Duration
 		leaderElectionRetryPeriod     time.Duration
@@ -188,6 +189,9 @@ func main() {
 		"Maximum number of GraphRevisions to retain per ResourceGraphDefinition")
 	flag.DurationVar(&rgdProgressRequeueDelay, "rgd-progress-requeue-delay", 3*time.Second,
 		"Delay before requeuing while an RGD is waiting for asynchronous progress")
+	flag.DurationVar(&rgdStorageMigrationTimeout, "rgd-storage-migration-timeout", 2*time.Minute,
+		"How long to wait for the cluster's storage version migrator to pick a migration up "+
+			"before kro rewrites the stored instances itself")
 	flag.DurationVar(&leaderElectionLeaseDuration, "leader-election-lease-duration", 15*time.Second,
 		"Duration that non-leader candidates will wait to force acquire leadership.")
 	flag.DurationVar(&leaderElectionRenewDeadline, "leader-election-renew-deadline", 10*time.Second,
@@ -309,6 +313,7 @@ func main() {
 			MaxGraphRevisions:       rgdMaxGraphRevisions,
 			ApplyConcurrency:        applyConcurrency,
 			CELCostLimit:            celCostLimit,
+			StorageMigrationTimeout: rgdStorageMigrationTimeout,
 			RGDConfig: graph.Config{
 				MaxCollectionSize:          rgdMaxCollectionSize,
 				MaxCollectionDimensionSize: rgdMaxCollectionDimensionSize,

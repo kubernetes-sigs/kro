@@ -233,6 +233,21 @@ func TestStorageMigrationWaitsWhileTheMigratorIsWithinItsDeadline(t *testing.T) 
 	assert.False(t, reconciler.migrationStalled("networks.example.io"))
 }
 
+func TestStorageMigrationWaitsForARunningMigratorPastTheDeadline(t *testing.T) {
+	reconciler, crdManager, dynamicClient := newMigrationReconciler(t, true,
+		migrationObject(time.Hour, "Running"))
+	reconciler.cfg.StorageMigrationTimeout = time.Minute
+
+	done, err := reconciler.reconcileStorageMigration(context.Background(), migrationTestRGD())
+	require.NoError(t, err)
+	assert.False(t, done)
+	assert.Empty(t, crdManager.storedVersions)
+	assert.False(t, reconciler.migrationStalled("networks.example.io"))
+
+	_, err = getMigration(dynamicClient)
+	assert.NoError(t, err, "a migration the migrator is working on is left alone")
+}
+
 func TestStorageMigrationWithoutClusterAPI(t *testing.T) {
 	reconciler, crdManager, dynamicClient := newMigrationReconciler(t, false)
 

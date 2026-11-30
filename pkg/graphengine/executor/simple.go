@@ -41,6 +41,7 @@ import (
 
 	expv1alpha1 "github.com/kubernetes-sigs/kro/api/v1alpha1"
 	"github.com/kubernetes-sigs/kro/pkg/applyset"
+	"github.com/kubernetes-sigs/kro/pkg/features"
 	"github.com/kubernetes-sigs/kro/pkg/graphengine/compiler"
 	"github.com/kubernetes-sigs/kro/pkg/graphengine/runtime"
 	"github.com/kubernetes-sigs/kro/pkg/graphengine/watchrouter"
@@ -1841,7 +1842,11 @@ func (s *Simple) replaceStatus(ctx context.Context, obj, current *unstructured.U
 		}
 		// Status fields kro owns: the author projection never declares them,
 		// so they must survive the replace.
-		for _, key := range []string{"conditions", "state", "graphRevision", "targetGraphRevision"} {
+		owned := []string{"conditions", "state"}
+		if features.FeatureGate.Enabled(features.GraphRevisionPinning) {
+			owned = append(owned, "graphRevision", "targetGraphRevision")
+		}
+		for _, key := range owned {
 			if v, ok := liveStatus[key]; ok {
 				next[key] = v
 			}

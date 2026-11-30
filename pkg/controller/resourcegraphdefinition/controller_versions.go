@@ -29,6 +29,7 @@ import (
 
 	"github.com/kubernetes-sigs/kro/api/v1alpha1"
 	kroclient "github.com/kubernetes-sigs/kro/pkg/client"
+	"github.com/kubernetes-sigs/kro/pkg/dynamiccontroller"
 	"github.com/kubernetes-sigs/kro/pkg/features"
 	"github.com/kubernetes-sigs/kro/pkg/metadata"
 )
@@ -124,9 +125,7 @@ func (r *ResourceGraphDefinitionReconciler) referencedRevisions(
 
 	refs := sets.New[int64]()
 	for i := range instances {
-		for _, revision := range instanceRevisionRefs(&instances[i]) {
-			refs.Insert(revision)
-		}
+		refs.Insert(instanceRevisionRefs(&instances[i])...)
 	}
 	return refs, nil
 }
@@ -136,13 +135,7 @@ func (r *ResourceGraphDefinitionReconciler) listInstances(
 	ctx context.Context,
 	crd *v1.CustomResourceDefinition,
 ) ([]unstructured.Unstructured, error) {
-	storage := ""
-	for _, version := range crd.Spec.Versions {
-		if version.Storage {
-			storage = version.Name
-			break
-		}
-	}
+	storage := kroclient.StorageVersion(crd)
 	if storage == "" {
 		return nil, nil
 	}
@@ -208,14 +201,7 @@ func statusRevision(inst *unstructured.Unstructured, field string) (int64, bool)
 	if !ok {
 		return 0, false
 	}
-	switch value := status[field].(type) {
-	case int64:
-		return value, true
-	case float64:
-		return int64(value), true
-	default:
-		return 0, false
-	}
+	return dynamiccontroller.RevisionNumber(status[field])
 }
 
 // instanceRevisionRefs returns the revisions one instance references: the

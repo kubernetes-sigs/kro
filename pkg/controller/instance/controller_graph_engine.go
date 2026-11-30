@@ -295,22 +295,23 @@ func (c *Controller) reconcileViaGraphEngine(
 }
 
 func (c *Controller) updateInstanceObject(ctx context.Context, inst *unstructured.Unstructured, entry revisions.Entry, log logr.Logger) error {
-	if entry.RGDSpec.Schema != nil && entry.RGDSpec.Schema.APIVersion != inst.GroupVersionKind().Version {
-		fetched, err := c.getInstanceAtVersion(ctx, inst, entry.RGDSpec.Schema.APIVersion)
-		if err != nil {
-			if apierrors.IsNotFound(err) {
-				c.markRevisionUnavailable(ctx, log, inst, entry.Revision,
-					"graph revision %d requires %s which is not served or the instance no longer exists",
-					entry.Revision, entry.RGDSpec.Schema.APIVersion)
-				return c.delayedRequeue(fmt.Errorf(
-					"graph-engine: revision %d requires version %s which is not served",
-					entry.Revision, entry.RGDSpec.Schema.APIVersion))
-			}
-			return err
-		}
-		// In place, so Reconcile's deferred emitters observe the same object.
-		inst.Object = fetched.Object
+	if entry.RGDSpec.Schema == nil || entry.RGDSpec.Schema.APIVersion == inst.GroupVersionKind().Version {
+		return nil
 	}
+	fetched, err := c.getInstanceAtVersion(ctx, inst, entry.RGDSpec.Schema.APIVersion)
+	if apierrors.IsNotFound(err) {
+		c.markRevisionUnavailable(ctx, log, inst, entry.Revision,
+			"graph revision %d requires %s which is not served or the instance no longer exists",
+			entry.Revision, entry.RGDSpec.Schema.APIVersion)
+		return c.delayedRequeue(fmt.Errorf(
+			"graph-engine: revision %d requires version %s which is not served",
+			entry.Revision, entry.RGDSpec.Schema.APIVersion))
+	}
+	if err != nil {
+		return err
+	}
+	// In place, so Reconcile's deferred emitters observe the same object.
+	inst.Object = fetched.Object
 	return nil
 }
 
@@ -349,11 +350,7 @@ func (c *Controller) resolveRevisionEntry(
 	gvrStr := c.gvr.String()
 
 	if !features.FeatureGate.Enabled(features.GraphRevisionPinning) {
-		entry, err := c.resolveLatestRevision(ctx, log, inst, gvrStr, false)
-		if err != nil {
-			return revisions.Entry{}, err
-		}
-		return c.withRGDSpec(ctx, log, inst, entry, gvrStr)
+		return c.resolveLatestRevision(ctx, log, inst, gvrStr, false)
 	}
 
 	target, followLatest, resolveErr := resolveTargetRevision(
@@ -368,11 +365,7 @@ func (c *Controller) resolveRevisionEntry(
 	}
 
 	if followLatest {
-		entry, err := c.resolveLatestRevision(ctx, log, inst, gvrStr, true)
-		if err != nil {
-			return revisions.Entry{}, err
-		}
-		return c.withRGDSpec(ctx, log, inst, entry, gvrStr)
+		return c.resolveLatestRevision(ctx, log, inst, gvrStr, true)
 	}
 
 	// Pinned. The instance is never reconciled against a different revision
@@ -412,8 +405,8 @@ func (c *Controller) recreatedDefinitionHint(inst *unstructured.Unstructured) st
 	)
 }
 
-// resolveLatestRevision returns the latest issued revision, requiring it to be
-// active. pinning selects which condition reason an unavailable revision gets.
+// resolveLatestRevision returns the latest issued revision, active and with an
+// RGD spec. pinning selects which condition reason an unavailable revision gets.
 func (c *Controller) resolveLatestRevision(
 	ctx context.Context,
 	log logr.Logger,
@@ -446,7 +439,7 @@ func (c *Controller) resolveLatestRevision(
 		c.markResolutionFailed(ctx, log, inst, "graph not resolved: latest issued revision %d is not active (state=%s)", entry.Revision, entry.State)
 		return revisions.Entry{}, c.delayedRequeue(fmt.Errorf("graph-engine: latest issued revision %d is not active (state=%s)", entry.Revision, entry.State))
 	}
-	return entry, nil
+	return c.withRGDSpec(ctx, log, inst, entry, gvrStr)
 }
 
 // withRGDSpec requires the resolved revision to carry an RGD spec. Without one

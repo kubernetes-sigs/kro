@@ -207,8 +207,8 @@ func (w *CRDWrapper) Ensure(ctx context.Context, desired v1.CustomResourceDefini
 		)
 	}
 
-	oldStorage := storageVersion(existing)
-	newStorage := storageVersion(&desired)
+	oldStorage := StorageVersion(existing)
+	newStorage := StorageVersion(&desired)
 	if oldStorage != newStorage {
 		if !opts.MultiVersion {
 			return fmt.Errorf(
@@ -230,7 +230,7 @@ func (w *CRDWrapper) Ensure(ctx context.Context, desired v1.CustomResourceDefini
 		return fmt.Errorf("failed to check schema compatibility: %w", err)
 	}
 
-	if err := w.checkRetiredVersions(existing, desired, report, opts); err != nil {
+	if err := checkRetiredVersions(existing, desired, report, opts); err != nil {
 		return err
 	}
 
@@ -369,7 +369,7 @@ func firstDefaultChange(report *crdcompat.Report) (crdcompat.Change, bool) {
 // checkRetiredVersions rejects removing — or ceasing to serve — any version
 // that the API server still lists as stored, or that a pinned graph revision
 // still reconciles against. Neither is overridable.
-func (w *CRDWrapper) checkRetiredVersions(
+func checkRetiredVersions(
 	existing *v1.CustomResourceDefinition,
 	desired v1.CustomResourceDefinition,
 	report *crdcompat.VersionsReport,
@@ -415,9 +415,9 @@ func (w *CRDWrapper) checkRetiredVersions(
 	return nil
 }
 
-// storageVersion returns the name of the CRD's storage version, or "" when
+// StorageVersion returns the name of the CRD's storage version, or "" when
 // none is marked.
-func storageVersion(crd *v1.CustomResourceDefinition) string {
+func StorageVersion(crd *v1.CustomResourceDefinition) string {
 	for _, v := range crd.Spec.Versions {
 		if v.Storage {
 			return v.Name

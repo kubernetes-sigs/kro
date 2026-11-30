@@ -21,6 +21,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/kubernetes-sigs/kro/api/v1alpha1"
+	"github.com/kubernetes-sigs/kro/pkg/dynamiccontroller"
 	"github.com/kubernetes-sigs/kro/pkg/graphengine/executor"
 )
 
@@ -32,7 +33,8 @@ type instanceRevisions struct {
 	Target  int64
 }
 
-// heldAt on a revision where nothing changed.
+// heldAt keeps the recorded revision as current: nothing of the target reached
+// the cluster.
 func (r *instanceRevisions) heldAt(recorded int64) *instanceRevisions {
 	if r == nil {
 		return nil
@@ -40,7 +42,8 @@ func (r *instanceRevisions) heldAt(recorded int64) *instanceRevisions {
 	return &instanceRevisions{Current: recorded, Target: r.Target}
 }
 
-// settled holds the revision in case of and error so on an error the revision does not get updated.
+// settled holds the recorded revision when a hard failure applied nothing and
+// contributed nothing beyond the instance's own status.
 func (r *instanceRevisions) settled(recorded int64, hardErr bool, result executor.ApplyResult, inst *unstructured.Unstructured) *instanceRevisions {
 	if hardErr && len(result.Applied) == 0 && !contributedBeyondOwnStatus(result.Contributions, inst) {
 		return r.heldAt(recorded)
@@ -101,14 +104,6 @@ func currentGraphRevision(inst *unstructured.Unstructured) int64 {
 	if !ok {
 		return 0
 	}
-	switch rev := status["graphRevision"].(type) {
-	case int64:
-		return rev
-	case float64:
-		return int64(rev)
-	case int:
-		return int64(rev)
-	default:
-		return 0
-	}
+	rev, _ := dynamiccontroller.RevisionNumber(status["graphRevision"])
+	return rev
 }

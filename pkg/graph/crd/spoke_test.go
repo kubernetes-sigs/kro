@@ -220,3 +220,9 @@ func TestAppendSpokeVersionCarriesTheNameValidationOfTheHub(t *testing.T) {
 	require.Contains(t, hub.Properties, "name")
 	assert.Equal(t, hub, spoke)
 }
+
+func TestAppendSpokeVersionWithoutASchema(t *testing.T) {
+	crd := hubCRD(t, "v1beta1")
+	require.NoError(t, AppendSpokeVersion(crd, v1alpha1.PreviousSchemaVersion{APIVersion: "v1alpha1"}, objectSchema("name"), nil, nil))
+	assert.Equal(t, crd.Spec.Versions[0].AdditionalPrinterColumns, crd.Spec.Versions[1].AdditionalPrinterColumns)
+}

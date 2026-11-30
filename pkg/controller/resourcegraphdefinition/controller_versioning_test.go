@@ -472,9 +472,12 @@ func TestCleanupDeregistersRegisteredGVRNotSpecGVR(t *testing.T) {
 
 	reconciler := newServingReconciler(t, &stubCRDManager{}, dc)
 	reconciler.registeredControllers.Store(rgd.UID, registeredGVR)
+	reconciler.migrationPolls.Store(rgd.UID, servingState{graph: newProcessedGraph(), generation: 1})
 
 	require.NoError(t, reconciler.cleanupResourceGraphDefinition(context.Background(), rgd))
 
+	_, polling := reconciler.migrationPolls.Load(rgd.UID)
+	assert.False(t, polling, "a deleted RGD must not keep its compiled graph alive")
 	assert.False(t, isWatched(dc, registeredGVR), "the GVR that was registered must be deregistered")
 	assert.True(t, isWatched(dc, specGVR), "the spec-derived GVR was never registered for this RGD and must stay untouched")
 }
@@ -635,12 +638,16 @@ func TestReconcileDoesNotIssueWhenTheHeldRevisionsAreUnknown(t *testing.T) {
 	featuregatetesting.SetFeatureGateDuringTest(t, features.FeatureGate, features.GraphRevisionPinning, true)
 
 	rgd := newTestRGD("rgd-recreated")
+	rgd.Status.TopologicalOrder = []string{"vpc"}
+	rgd.Status.Resources = expectedResourcesInfo()
 	reconciler, _ := recreatedRGDReconciler(t, rgd, &stubCRDManager{getErr: errors.New("api server unavailable")})
 
-	_, _, _, err := reconciler.reconcileResourceGraphDefinition(context.Background(), rgd)
+	_, topologicalOrder, resources, err := reconciler.reconcileResourceGraphDefinition(context.Background(), rgd)
 	require.ErrorContains(t, err, "api server unavailable")
 
 	assert.Empty(t, listedRevisions(t, reconciler.Client))
+	assert.Equal(t, []string{"vpc"}, topologicalOrder, "a failed lookup must not wipe what status already reports")
+	assert.Equal(t, expectedResourcesInfo(), resources)
 }
 
 // After a restart the registry is filled revision by revision. A version stays

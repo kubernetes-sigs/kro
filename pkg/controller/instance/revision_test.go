@@ -436,6 +436,50 @@ func TestReconcileViaGraphEngine_AuthorStatusAloneDoesNotMoveTheGraphRevision(t 
 	assertStatusRevision(t, obj, "targetGraphRevision", 2)
 }
 
+// An instance that follows the latest revision keeps reporting where it is
+// heading while that revision cannot be served.
+func TestReconcileViaGraphEngine_UnservableLatestKeepsTheTargetVisible(t *testing.T) {
+	featuregatetesting.SetFeatureGateDuringTest(t, features.FeatureGate, features.GraphRevisionPinning, true)
+
+	tests := []struct {
+		name       string
+		latest     *revisions.Entry
+		wantTarget int64
+	}{
+		{
+			name:       "the latest revision failed",
+			latest:     &revisions.Entry{Revision: 3, State: revisions.RevisionStateFailed},
+			wantTarget: 3,
+		},
+		{
+			name:       "the registry holds no revision yet",
+			wantTarget: 2,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			inst := newInstanceObject("demo", "default")
+			inst.Object["status"] = map[string]any{"graphRevision": int64(1), "targetGraphRevision": int64(2)}
+			raw := newControllerTestDynamicClient(t, inst.DeepCopy())
+			c, _ := newGraphEngineControllerUnderTest(t, raw, testRGDSpecWithConfigMap("cm-rev1", ""),
+				revisions.RevisionStateActive, newTestRealCompiler(t), newFakeRuntimeClient(t))
+			registry := revisions.NewRegistry()
+			if tt.latest != nil {
+				tt.latest.OwnerKey = "demo"
+				registry.Put(*tt.latest)
+			}
+			c.graphResolver = registry.ResolverFor("demo")
+
+			require.Error(t, c.reconcileViaGraphEngine(context.Background(), inst, &fakeInstanceWatcher{}))
+
+			obj := getStoredParentObject(t, raw)
+			assertStatusRevision(t, obj, "graphRevision", 1)
+			assertStatusRevision(t, obj, "targetGraphRevision", tt.wantTarget)
+		})
+	}
+}
+
 func TestReconcileViaGraphEngine_RemovingARejectedPinReturnsToTheRecordedRevision(t *testing.T) {
 	featuregatetesting.SetFeatureGateDuringTest(t, features.FeatureGate, features.GraphRevisionPinning, true)
 

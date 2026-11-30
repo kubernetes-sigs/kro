@@ -327,11 +327,7 @@ func valueContainsExpression(value any) bool {
 			}
 		}
 	case []any:
-		for _, nested := range typed {
-			if valueContainsExpression(nested) {
-				return true
-			}
-		}
+		return slices.ContainsFunc(typed, valueContainsExpression)
 	}
 	return false
 }

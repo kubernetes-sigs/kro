@@ -51,12 +51,9 @@ func newInstanceInformer(client dynamic.Interface, gvr schema.GroupVersionResour
 		},
 		nil,
 	).Informer()
-	if err := informer.SetTransform(trimInstance); err != nil {
-		// SetTransform only fails on a started informer, and this one was just
-		// created. Falling through keeps full objects in cache, which is
-		// correct but larger.
-		return informer
-	}
+	// SetTransform only fails on a started informer, and this one was just
+	// created. Without it full objects stay in cache: correct, but larger.
+	_ = informer.SetTransform(trimInstance)
 	return informer
 }
 
@@ -115,7 +112,7 @@ func indexGraphRevisions(obj any) ([]string, error) {
 
 	if status, ok := u.Object["status"].(map[string]any); ok {
 		for _, key := range []string{"graphRevision", "targetGraphRevision"} {
-			if rev, ok := revisionNumber(status[key]); ok {
+			if rev, ok := RevisionNumber(status[key]); ok {
 				add(rev)
 			}
 		}
@@ -128,10 +125,10 @@ func indexGraphRevisions(obj any) ([]string, error) {
 	return values, nil
 }
 
-// revisionNumber reads a revision out of an unstructured status field. The
+// RevisionNumber reads a revision out of an unstructured status field. The
 // API server returns int64, but a client-side decode of the same object can
 // produce float64.
-func revisionNumber(v any) (int64, bool) {
+func RevisionNumber(v any) (int64, bool) {
 	switch n := v.(type) {
 	case int64:
 		return n, true

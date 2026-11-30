@@ -443,10 +443,7 @@ type servingState struct {
 
 // registeredGVR returns the instance GVR currently registered for an RGD.
 func (r *ResourceGraphDefinitionReconciler) registeredGVR(uid types.UID) (schema.GroupVersionResource, bool) {
-	value, ok := r.registeredControllers.Load(uid)
-	if !ok {
-		return schema.GroupVersionResource{}, false
-	}
+	value, _ := r.registeredControllers.Load(uid)
 	gvr, ok := value.(schema.GroupVersionResource)
 	return gvr, ok
 }

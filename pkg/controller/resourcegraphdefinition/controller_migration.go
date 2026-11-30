@@ -29,6 +29,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 
 	"github.com/kubernetes-sigs/kro/api/v1alpha1"
+	kroclient "github.com/kubernetes-sigs/kro/pkg/client"
 	"github.com/kubernetes-sigs/kro/pkg/metadata"
 )
 
@@ -83,13 +84,7 @@ func (r *ResourceGraphDefinitionReconciler) reconcileStorageMigration(
 		return true, nil
 	}
 
-	hub := ""
-	for _, version := range crd.Spec.Versions {
-		if version.Storage {
-			hub = version.Name
-			break
-		}
-	}
+	hub := kroclient.StorageVersion(crd)
 	if hub == "" {
 		return true, nil
 	}
@@ -136,10 +131,8 @@ func (r *ResourceGraphDefinitionReconciler) reconcileStorageMigration(
 	return true, nil
 }
 
-// reconcileMigrationObject drives one StorageVersionMigration object through
-// its lifecycle. It returns done once the migration succeeded; a failed
-// migration is deleted and reported as not done so the kro pass takes over on
-// the next reconcile.
+// reconcileMigrationObject drives one StorageVersionMigration object. A failed or
+// stalled migration is deleted and kro rewrites the instances in the same pass.
 func (r *ResourceGraphDefinitionReconciler) reconcileMigrationObject(
 	ctx context.Context,
 	rgdName string,
@@ -154,12 +147,7 @@ func (r *ResourceGraphDefinitionReconciler) reconcileMigrationObject(
 	if apierrors.IsNotFound(err) {
 		migration := newStorageVersionMigration(migrationName, crd)
 		r.metadataLabeler.ApplyLabels(migration)
-		labels := migration.GetLabels()
-		if labels == nil {
-			labels = map[string]string{}
-		}
-		labels[metadata.ResourceGraphDefinitionNameLabel] = rgdName
-		migration.SetLabels(labels)
+		metadata.GenericLabeler{metadata.ResourceGraphDefinitionNameLabel: rgdName}.ApplyLabels(migration)
 
 		if _, err := client.Create(ctx, migration, metav1.CreateOptions{}); err != nil {
 			if apierrors.IsAlreadyExists(err) {
@@ -180,9 +168,6 @@ func (r *ResourceGraphDefinitionReconciler) reconcileMigrationObject(
 	case "Failed":
 		log.Info("storage version migration failed; migrating through kro instead",
 			"name", migrationName, "message", message)
-		r.markMigrationStalled(crd.Name)
-		r.deleteStorageVersionMigration(ctx, migrationName)
-		return r.rewriteInstances(ctx, crd, hub)
 	case "Running":
 		// The migrator has the migration; how long it takes grows with the instances.
 		running := time.Since(migrationRunningSince(existing))
@@ -191,9 +176,6 @@ func (r *ResourceGraphDefinitionReconciler) reconcileMigrationObject(
 		}
 		log.Info("storage version migration did not finish; migrating through kro instead",
 			"name", migrationName, "running", running.String())
-		r.markMigrationStalled(crd.Name)
-		r.deleteStorageVersionMigration(ctx, migrationName)
-		return r.rewriteInstances(ctx, crd, hub)
 	default:
 		// A cluster can serve the API without running the migrator (the
 		// controller is gated separately), in which case the object never
@@ -205,10 +187,12 @@ func (r *ResourceGraphDefinitionReconciler) reconcileMigrationObject(
 		}
 		log.Info("storage version migration made no progress; migrating through kro instead",
 			"name", migrationName, "age", age.String())
-		r.markMigrationStalled(crd.Name)
-		r.deleteStorageVersionMigration(ctx, migrationName)
-		return r.rewriteInstances(ctx, crd, hub)
 	}
+
+	// Every case that did not return gave up on the cluster's migrator.
+	r.markMigrationStalled(crd.Name)
+	r.deleteStorageVersionMigration(ctx, migrationName)
+	return r.rewriteInstances(ctx, crd, hub)
 }
 
 // storageMigrationTimeout is how long kro waits for the cluster's storage
@@ -337,15 +321,9 @@ func newStorageVersionMigration(name string, crd *v1.CustomResourceDefinition) *
 // "Running" while the migrator works on it, or "" while it reports nothing.
 func migrationState(migration *unstructured.Unstructured) (string, string) {
 	state := ""
-	conditions, found, err := unstructured.NestedSlice(migration.Object, "status", "conditions")
-	if err != nil || !found {
-		return "", ""
-	}
+	conditions, _, _ := unstructured.NestedSlice(migration.Object, "status", "conditions")
 	for _, raw := range conditions {
-		condition, ok := raw.(map[string]any)
-		if !ok {
-			continue
-		}
+		condition, _ := raw.(map[string]any)
 		conditionType, _ := condition["type"].(string)
 		status, _ := condition["status"].(string)
 		if status != string(metav1.ConditionTrue) {

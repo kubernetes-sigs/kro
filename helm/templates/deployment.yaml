@@ -115,6 +115,8 @@ spec:
               value: {{ .Values.config.rgd.maxCollectionDimensionSize | quote }}
             - name: KRO_RGD_MAX_GRAPH_REVISIONS
               value: {{ .Values.config.rgd.maxGraphRevisions | quote }}
+            - name: KRO_RGD_STORAGE_MIGRATION_TIMEOUT
+              value: {{ .Values.config.rgd.storageMigrationTimeout | quote }}
             - name: KRO_RGD_PROGRESS_REQUEUE_DELAY
               value: {{ .Values.config.resourceGraphDefinitionProgressRequeueDelay | quote }}
             - name: KRO_LEADER_ELECTION_LEASE_DURATION
@@ -185,6 +187,8 @@ spec:
             - "$(KRO_RGD_MAX_COLLECTION_DIMENSION_SIZE)"
             - --rgd-max-graph-revisions
             - "$(KRO_RGD_MAX_GRAPH_REVISIONS)"
+            - --rgd-storage-migration-timeout
+            - "$(KRO_RGD_STORAGE_MIGRATION_TIMEOUT)"
             - --rgd-progress-requeue-delay
             - "$(KRO_RGD_PROGRESS_REQUEUE_DELAY)"
             - --leader-election-lease-duration

@@ -205,7 +205,10 @@ strategy `None`), so a previous version's schema must accept what the hub
 version stores; kro rejects a previous version that cannot. After the hub moves,
 kro migrates the stored objects — through the cluster's
 `StorageVersionMigration` API where it exists, otherwise by rewriting the
-objects itself — and then trims `status.storedVersions` to the new hub.
+objects itself — and then trims `status.storedVersions` to the new hub. A
+cluster can serve that API without running the migrator: when nothing picks the
+migration up within `--rgd-storage-migration-timeout` (default 2 minutes), kro
+rewrites the objects itself.
 
 Moving the hub takes two edits. The first moves `schema.apiVersion` and lists
 the old hub under `schema.previousVersions`. The API server refuses an edit that

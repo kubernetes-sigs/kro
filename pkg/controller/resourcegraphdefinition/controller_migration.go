@@ -44,7 +44,7 @@ var storageVersionMigrationGVR = schema.GroupVersionResource{
 const storageVersionMigrationGroupVersion = "storagemigration.k8s.io/v1"
 
 // defaultStorageMigrationTimeout bounds how long kro waits for the cluster's
-// storage version migrator to report a result. Serving
+// storage version migrator to pick a migration up. Serving
 // storagemigration.k8s.io does not imply the migrator controller runs, and a
 // migration that never reports would block every edit that retires a version.
 const defaultStorageMigrationTimeout = 2 * time.Minute
@@ -179,6 +179,9 @@ func (r *ResourceGraphDefinitionReconciler) reconcileMigrationObject(
 		r.markMigrationStalled(crd.Name)
 		r.deleteStorageVersionMigration(ctx, migrationName)
 		return r.rewriteInstances(ctx, crd, hub)
+	case "Running":
+		// The migrator has the migration; how long it takes grows with the instances.
+		return false, nil
 	default:
 		// A cluster can serve the API without running the migrator (the
 		// controller is gated separately), in which case the object never
@@ -197,7 +200,7 @@ func (r *ResourceGraphDefinitionReconciler) reconcileMigrationObject(
 }
 
 // storageMigrationTimeout is how long kro waits for the cluster's storage
-// version migrator to report a result before migrating the objects itself.
+// version migrator to pick a migration up before migrating the objects itself.
 func (r *ResourceGraphDefinitionReconciler) storageMigrationTimeout() time.Duration {
 	if r.cfg.StorageMigrationTimeout > 0 {
 		return r.cfg.StorageMigrationTimeout
@@ -319,8 +322,9 @@ func newStorageVersionMigration(name string, crd *v1.CustomResourceDefinition) *
 }
 
 // migrationState returns the terminal condition of a StorageVersionMigration,
-// or "" while it is still running.
+// "Running" while the migrator works on it, or "" while it reports nothing.
 func migrationState(migration *unstructured.Unstructured) (string, string) {
+	state := ""
 	conditions, found, err := unstructured.NestedSlice(migration.Object, "status", "conditions")
 	if err != nil || !found {
 		return "", ""
@@ -335,12 +339,15 @@ func migrationState(migration *unstructured.Unstructured) (string, string) {
 		if status != string(metav1.ConditionTrue) {
 			continue
 		}
-		if conditionType == "Succeeded" || conditionType == "Failed" {
+		switch conditionType {
+		case "Succeeded", "Failed":
 			message, _ := condition["message"].(string)
 			return conditionType, message
+		case "Running":
+			state = conditionType
 		}
 	}
-	return "", ""
+	return state, ""
 }
 
 // storageVersionMigrationName builds a deterministic, length-bounded object

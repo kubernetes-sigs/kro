@@ -28,6 +28,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
+	featuregatetesting "k8s.io/component-base/featuregate/testing"
+
+	"github.com/kubernetes-sigs/kro/pkg/features"
 	"github.com/kubernetes-sigs/kro/pkg/graphengine/compiler"
 	"github.com/kubernetes-sigs/kro/pkg/graphengine/testutil/generator"
 	"github.com/kubernetes-sigs/kro/pkg/graphengine/watchrouter"
@@ -73,6 +76,30 @@ func TestReplaceStatus_NoWriteWhenEquivalent(t *testing.T) {
 			require.NoError(t, NewSimple(cl).replaceStatus(t.Context(), desired, statusPod(tc.live)))
 			assert.Zero(t, updates, "count requests, not just resourceVersion changes")
 			assert.Zero(t, reads, "reuse the target read already available to applyPatchOne")
+		})
+	}
+}
+
+func TestReplaceStatus_RevisionFieldsBelongToTheAuthorWithoutPinning(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		pinning bool
+		want    map[string]any
+	}{
+		{name: "pinning off", want: map[string]any{"graphRevision": "green"}},
+		{name: "pinning on", pinning: true, want: map[string]any{"graphRevision": "blue", "targetGraphRevision": "blue"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			featuregatetesting.SetFeatureGateDuringTest(t, features.FeatureGate, features.GraphRevisionPinning, tc.pinning)
+			pod := statusPod(map[string]any{"graphRevision": "blue", "targetGraphRevision": "blue"})
+			cl := fake.NewClientBuilder().WithScheme(newScheme(t)).WithObjects(pod).WithStatusSubresource(pod).Build()
+
+			desired := statusPod(map[string]any{"graphRevision": "green"})
+			require.NoError(t, NewSimple(cl).replaceStatus(t.Context(), desired, nil))
+
+			got := pod.DeepCopy()
+			require.NoError(t, cl.Get(t.Context(), client.ObjectKeyFromObject(pod), got))
+			assert.Equal(t, tc.want, got.Object["status"])
 		})
 	}
 }

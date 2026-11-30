@@ -203,6 +203,37 @@ func TestEnsureVersionRules(t *testing.T) {
 			wantErr:  "default changes are not allowed with rollout strategy Manual",
 		},
 		{
+			name:     "hub move that changes a default is rejected when asked",
+			existing: versionedCRD(crdVersion("v1alpha1", true, true, stringProps("name"))),
+			desired:  versionedCRD(crdVersion("v1beta1", true, true, nameWithDefault("widget")), spokeVersion("name")),
+			opts:     EnsureOptions{MultiVersion: true, RejectDefaultChanges: true},
+			wantErr:  "default changes are not allowed with rollout strategy Manual: storage version v1alpha1 to v1beta1",
+		},
+		{
+			name:     "hub move that changes a default is accepted by default",
+			existing: versionedCRD(crdVersion("v1alpha1", true, true, stringProps("name"))),
+			desired:  versionedCRD(crdVersion("v1beta1", true, true, nameWithDefault("widget")), spokeVersion("name")),
+			opts:     EnsureOptions{MultiVersion: true},
+			verify: func(t *testing.T, got *v1.CustomResourceDefinition) {
+				assert.Equal(t, "v1beta1", got.Spec.Versions[0].Name)
+			},
+		},
+		{
+			name:     "hub move that adds a field with a default is accepted when rejecting default changes",
+			existing: versionedCRD(crdVersion("v1alpha1", true, true, stringProps("name"))),
+			desired: versionedCRD(
+				crdVersion("v1beta1", true, true, map[string]v1.JSONSchemaProps{
+					"name": {Type: "string"},
+					"tag":  {Type: "string", Default: &v1.JSON{Raw: []byte(`"new"`)}},
+				}),
+				spokeVersion("name"),
+			),
+			opts: EnsureOptions{MultiVersion: true, RejectDefaultChanges: true},
+			verify: func(t *testing.T, got *v1.CustomResourceDefinition) {
+				assert.Equal(t, "v1beta1", got.Spec.Versions[0].Name)
+			},
+		},
+		{
 			name:     "default change is accepted by default",
 			existing: versionedCRD(crdVersion("v1alpha1", true, true, stringProps("name"))),
 			desired:  versionedCRD(crdVersion("v1alpha1", true, true, nameWithDefault("widget"))),

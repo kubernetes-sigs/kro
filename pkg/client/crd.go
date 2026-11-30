@@ -158,7 +158,8 @@ func newCRDWrapper(cfg CRDWrapperConfig) *CRDWrapper {
 //  3. no version that is stored or in use stops being served;
 //  4. no incompatible edit to a non-storage version;
 //  5. no breaking change to the storage version;
-//  6. no default change when RejectDefaultChanges is set.
+//  6. no default change when RejectDefaultChanges is set, within a version
+//     or by moving the storage version.
 func (w *CRDWrapper) Ensure(ctx context.Context, desired v1.CustomResourceDefinition, opts EnsureOptions) error {
 	log := logr.FromContext(ctx)
 
@@ -257,15 +258,15 @@ func (w *CRDWrapper) Ensure(ctx context.Context, desired v1.CustomResourceDefini
 
 	if opts.RejectDefaultChanges && !opts.AllowBreakingChanges {
 		for _, name := range versionNames {
-			for _, change := range report.Versions[name].NonBreakingChanges {
-				if change.ChangeType != crdcompat.DefaultChanged {
-					continue
-				}
+			if change, found := firstDefaultChange(report.Versions[name]); found {
 				return fmt.Errorf(
 					"cannot update CRD %s: default changes are not allowed with rollout strategy Manual: version %s: %s",
 					desired.Name, name, change.Description(),
 				)
 			}
+		}
+		if err := checkStorageMoveKeepsDefaults(existing, desired); err != nil {
+			return err
 		}
 	}
 
@@ -324,6 +325,45 @@ func checkSpokesServeStorage(desired v1.CustomResourceDefinition, opts EnsureOpt
 		)
 	}
 	return nil
+}
+
+// checkStorageMoveKeepsDefaults rejects a storage version move that changes a
+// default: the API server applies the storage version's defaults to every instance.
+func checkStorageMoveKeepsDefaults(existing *v1.CustomResourceDefinition, desired v1.CustomResourceDefinition) error {
+	isStorage := func(version v1.CustomResourceDefinitionVersion) bool { return version.Storage }
+	from := slices.IndexFunc(existing.Spec.Versions, isStorage)
+	to := slices.IndexFunc(desired.Spec.Versions, isStorage)
+	if from < 0 || to < 0 || existing.Spec.Versions[from].Name == desired.Spec.Versions[to].Name {
+		return nil
+	}
+	oldHub, newHub := existing.Spec.Versions[from], desired.Spec.Versions[to]
+	report, err := crdcompat.CompareAcrossVersions(oldHub, newHub)
+	if err != nil {
+		return fmt.Errorf("failed to check schema compatibility: %w", err)
+	}
+	if change, found := firstDefaultChange(report); found {
+		return fmt.Errorf(
+			"cannot update CRD %s: default changes are not allowed with rollout strategy Manual: storage version %s to %s: %s",
+			desired.Name, oldHub.Name, newHub.Name, change.Description(),
+		)
+	}
+	return nil
+}
+
+// firstDefaultChange returns the default change with the lowest path, so the
+// change an error names does not flip between reconciles.
+func firstDefaultChange(report *crdcompat.Report) (crdcompat.Change, bool) {
+	var first crdcompat.Change
+	found := false
+	for _, change := range report.NonBreakingChanges {
+		if change.ChangeType != crdcompat.DefaultChanged {
+			continue
+		}
+		if !found || change.Path < first.Path {
+			first, found = change, true
+		}
+	}
+	return first, found
 }
 
 // checkRetiredVersions rejects removing — or ceasing to serve — any version

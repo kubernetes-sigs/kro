@@ -126,9 +126,13 @@ func newMigrationReconciler(
 	require.NoError(t, dc.Register(context.Background(), hubGVR, func(context.Context, ctrl.Request) error { return nil }))
 
 	crdManager := &stubCRDManager{getReturn: migrationTestCRD()}
-	reconciler := newServingReconciler(t, crdManager, dc)
-	reconciler.clientSet = clientSet
-	reconciler.cfg.StorageMigrationTimeout = time.Hour
+	reconciler := &ResourceGraphDefinitionReconciler{
+		clientSet:         clientSet,
+		crdManager:        crdManager,
+		dynamicController: dc,
+		metadataLabeler:   metadata.NewKROMetaLabeler(),
+		cfg:               Config{StorageMigrationTimeout: time.Hour},
+	}
 	return reconciler, crdManager, dynamicClient
 }
 

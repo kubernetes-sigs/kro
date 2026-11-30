@@ -180,6 +180,18 @@ still references, regardless of the retention limit, and a default change in the
 instance schema is rejected while the strategy is `Manual`, because pinned
 instances would silently pick it up.
 
+:::warning Disabling the gate
+
+With the gate off kro no longer adds `graphRevision` and `targetGraphRevision`
+to the instance CRD. For an RGD that was served with the gate on, that is a
+breaking schema change: its CRD update is rejected with `breaking changes
+detected` until the RGD carries the
+[`kro.run/allow-breaking-changes`](../concepts/rgd/01-overview.md#breaking-changes)
+annotation. An RGD that sets `spec.rollout` is rejected, pins are ignored, and
+every instance follows the latest revision again.
+
+:::
+
 ### MultiVersionSchema
 
 When enabled, `schema.apiVersion` may move forward in Kubernetes version

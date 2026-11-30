@@ -36,6 +36,7 @@ func (r *ResourceGraphDefinitionReconciler) cleanupResourceGraphDefinition(ctx c
 	ctrl.LoggerFrom(ctx).V(1).Info("cleaning up resource graph definition", "name", rgd.Name)
 
 	gvr := metadata.GetResourceGraphDefinitionInstanceGVR(rgd.Spec.Schema)
+	r.migrationPolls.Delete(rgd.UID)
 
 	// Check in-memory map to avoid stale status data. The registered GVR is
 	// authoritative: with multi-version schemas the spec's hub version may

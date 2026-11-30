@@ -41,11 +41,24 @@ func (r *instanceRevisions) heldAt(recorded int64) *instanceRevisions {
 }
 
 // settled holds the revision in case of and error so on an error the revision does not get updated.
-func (r *instanceRevisions) settled(recorded int64, hardErr bool, result executor.ApplyResult) *instanceRevisions {
-	if hardErr && len(result.Applied) == 0 && len(result.Contributions) == 0 {
+func (r *instanceRevisions) settled(recorded int64, hardErr bool, result executor.ApplyResult, inst *unstructured.Unstructured) *instanceRevisions {
+	if hardErr && len(result.Applied) == 0 && !contributedBeyondOwnStatus(result.Contributions, inst) {
 		return r.heldAt(recorded)
 	}
 	return r
+}
+
+// contributedBeyondOwnStatus ignores the author status writeback: it lands on
+// the instance in every cycle and is not a resource of the revision.
+func contributedBeyondOwnStatus(contributions []executor.Contribution, inst *unstructured.Unstructured) bool {
+	for _, c := range contributions {
+		ownStatus := c.Subresource == "status" && c.APIVersion == inst.GetAPIVersion() && c.Kind == inst.GetKind() &&
+			c.Namespace == inst.GetNamespace() && c.Name == inst.GetName()
+		if !ownStatus {
+			return true
+		}
+	}
+	return false
 }
 
 // resolveTargetRevision decides which graph revision an instance must

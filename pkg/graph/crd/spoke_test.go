@@ -205,3 +205,18 @@ func TestSetCRDStatusGraphRevisionFields(t *testing.T) {
 		})
 	}
 }
+
+// Name validation is one rule for the kind, so every served version carries it.
+func TestAppendSpokeVersionCarriesTheNameValidationOfTheHub(t *testing.T) {
+	rgSchema := &v1alpha1.Schema{
+		Metadata: &v1alpha1.CRDMetadata{Validation: v1alpha1.MetadataValidation{Name: "maxLength=30"}},
+	}
+	crd, err := SynthesizeCRD("kro.run", "v1beta1", "Widget", objectSchema("name"), extv1.JSONSchemaProps{}, false, extv1.NamespaceScoped, rgSchema)
+	require.NoError(t, err)
+	require.NoError(t, AppendSpokeVersion(crd, v1alpha1.PreviousSchemaVersion{APIVersion: "v1alpha1"}, objectSchema("name"), nil, rgSchema))
+
+	hub := crd.Spec.Versions[0].Schema.OpenAPIV3Schema.Properties["metadata"]
+	spoke := crd.Spec.Versions[1].Schema.OpenAPIV3Schema.Properties["metadata"]
+	require.Contains(t, hub.Properties, "name")
+	assert.Equal(t, hub, spoke)
+}

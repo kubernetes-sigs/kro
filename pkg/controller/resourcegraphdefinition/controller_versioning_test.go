@@ -642,3 +642,30 @@ func TestReconcileDoesNotIssueWhenTheHeldRevisionsAreUnknown(t *testing.T) {
 
 	assert.Empty(t, listedRevisions(t, reconciler.Client))
 }
+
+// After a restart the registry is filled revision by revision. A version stays
+// in use while the revision an instance runs is not compiled yet.
+func TestVersionsInUseCoversRevisionsTheRegistryCannotAnswerFor(t *testing.T) {
+	rgd := newTestRGD("rgd-cold-registry")
+	reconciler, _ := recreatedRGDReconciler(t, rgd, &stubCRDManager{getReturn: survivingCRD(rgd.Name)},
+		newInstance("not-loaded", 1, ""),
+		newInstance("compiling", 2, ""),
+		newInstance("loaded", 3, ""),
+		newInstance("pinned-to-nothing", 0, "9"),
+	)
+
+	notLoaded := newListedGraphRevision(rgd, 1, "hash-1")
+	compiling := newListedGraphRevision(rgd, 2, "hash-2")
+	compiling.Spec.Snapshot.Spec.Schema.APIVersion = "v1beta1"
+	for _, revision := range []*internalv1alpha1.GraphRevision{notLoaded, compiling} {
+		require.NoError(t, reconciler.Client.Create(context.Background(), revision))
+	}
+	reconciler.revisionsRegistry.Put(revisions.Entry{OwnerKey: rgd.Name, Revision: 2, State: revisions.RevisionStatePending})
+	loaded := rgd.Spec.DeepCopy()
+	loaded.Schema.APIVersion = "v1"
+	reconciler.revisionsRegistry.Put(revisions.Entry{OwnerKey: rgd.Name, Revision: 3, State: revisions.RevisionStateActive, RGDSpec: loaded})
+
+	versions, err := reconciler.versionsInUse(context.Background(), rgd, survivingCRD(rgd.Name))
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"v1alpha1", "v1beta1", "v1"}, versions.UnsortedList())
+}

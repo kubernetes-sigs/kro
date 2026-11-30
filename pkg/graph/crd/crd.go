@@ -136,13 +136,11 @@ func AppendSpokeVersion(
 
 	var nameSchema *extv1.JSONSchemaProps
 	if rgSchema != nil && rgSchema.Metadata != nil && rgSchema.Metadata.Validation.Name != "" {
-		compiled, err := simpleschema.ToOpenAPISpec(
-			map[string]any{"name": rgSchema.Metadata.Validation.Name}, nil)
+		var err error
+		nameSchema, err = simpleschema.StringSchemaFromMarkers(rgSchema.Metadata.Validation.Name)
 		if err != nil {
 			return fmt.Errorf("failed to build metadata.name schema for version %q: %w", previous.APIVersion, err)
 		}
-		named := compiled.Properties["name"]
-		nameSchema = &named
 	}
 
 	statusSchema := extv1.JSONSchemaProps{Type: "object"}

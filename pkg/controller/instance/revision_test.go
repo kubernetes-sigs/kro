@@ -24,13 +24,18 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	apimachineryruntime "k8s.io/apimachinery/pkg/runtime"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	featuregatetesting "k8s.io/component-base/featuregate/testing"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	fakeclient "sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/kubernetes-sigs/kro/api/v1alpha1"
 	"github.com/kubernetes-sigs/kro/pkg/features"
 	"github.com/kubernetes-sigs/kro/pkg/graph/revisions"
+	"github.com/kubernetes-sigs/kro/pkg/graphengine/compiler"
 	"github.com/kubernetes-sigs/kro/pkg/metadata"
+	testk8s "github.com/kubernetes-sigs/kro/pkg/testutil/k8s"
 )
 
 func TestResolveTargetRevision(t *testing.T) {
@@ -398,6 +403,37 @@ func TestReconcileViaGraphEngine_GraphRevisionMovesOnlyWithItsResources(t *testi
 			assert.Equal(t, string(v1alpha1.InstanceStateError), obj.Object["status"].(map[string]any)["state"])
 		})
 	}
+}
+
+// The author status writeback lands on the instance in every cycle. It is not
+// a resource of the target revision and must not move status.graphRevision.
+func TestReconcileViaGraphEngine_AuthorStatusAloneDoesNotMoveTheGraphRevision(t *testing.T) {
+	featuregatetesting.SetFeatureGateDuringTest(t, features.FeatureGate, features.GraphRevisionPinning, true)
+
+	inst := newInstanceObject("demo", "default")
+	inst.SetAnnotations(map[string]string{v1alpha1.InstanceGraphRevisionAnnotation: "2"})
+	inst.Object["status"] = map[string]any{"graphRevision": int64(1), "targetGraphRevision": int64(1)}
+
+	revisionTwo := testRGDSpecWithConfigMap("cm-rev2", "")
+	revisionTwo.Schema.Status = apimachineryruntime.RawExtension{Raw: []byte(`{"owner":"${schema.metadata.name}"}`)}
+
+	scheme := apimachineryruntime.NewScheme()
+	require.NoError(t, clientgoscheme.AddToScheme(scheme))
+	rc := fakeclient.NewClientBuilder().WithScheme(scheme).WithObjects(inst.DeepCopy()).WithStatusSubresource(inst).Build()
+	resolver, _ := testk8s.NewFakeResolver()
+	raw := newControllerTestDynamicClient(t, inst.DeepCopy())
+	c, _ := newGraphEngineControllerUnderTest(t, raw, testRGDSpecWithConfigMap("cm-rev1", ""),
+		revisions.RevisionStateActive, compiler.NewCompilerWithDependencies(resolver, buildControllerTestRESTMapper()),
+		&failingPatchClient{Client: rc, name: "*"},
+		revisions.Entry{Revision: 2, State: revisions.RevisionStateActive, RGDSpec: revisionTwo})
+	c.reconcileConfig.RolloutStrategy = v1alpha1.RolloutStrategyManual
+
+	require.ErrorContains(t, c.reconcileViaGraphEngine(context.Background(), inst, &fakeInstanceWatcher{}), `apply "cm"`)
+	assert.Empty(t, storedConfigMapNames(t, rc))
+
+	obj := getStoredParentObject(t, raw)
+	assertStatusRevision(t, obj, "graphRevision", 1)
+	assertStatusRevision(t, obj, "targetGraphRevision", 2)
 }
 
 func TestReconcileViaGraphEngine_RemovingARejectedPinReturnsToTheRecordedRevision(t *testing.T) {

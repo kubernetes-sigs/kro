@@ -67,12 +67,30 @@ func (r *ResourceGraphDefinitionReconciler) versionsInUse(
 	}
 
 	versions := sets.New[string]()
+	unanswered := sets.New[int64]()
 	for revision := range revisionNumbers {
 		entry, ok := r.revisionsRegistry.Get(rgd.Name, revision)
 		if !ok || entry.RGDSpec == nil || entry.RGDSpec.Schema == nil {
+			unanswered.Insert(revision)
 			continue
 		}
 		versions.Insert(entry.RGDSpec.Schema.APIVersion)
+	}
+	if unanswered.Len() == 0 {
+		return versions, nil
+	}
+
+	// The registry fills up revision by revision after a restart. Until then
+	// the GraphRevision objects say which version a revision was issued for.
+	listed, _, _, err := r.listGraphRevisions(ctx, rgd)
+	if err != nil {
+		return nil, fmt.Errorf("listing graph revisions: %w", err)
+	}
+	for i := range listed {
+		snapshot := listed[i].Spec.Snapshot.Spec.Schema
+		if snapshot != nil && unanswered.Has(listed[i].Spec.Revision) {
+			versions.Insert(snapshot.APIVersion)
+		}
 	}
 	return versions, nil
 }

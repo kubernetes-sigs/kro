@@ -15,11 +15,14 @@
 package graph
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/cel-go/cel"
 	extv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
@@ -274,6 +277,27 @@ func validatePreviousVersions(rgSchema *v1alpha1.Schema) error {
 			return fmt.Errorf("schema.previousVersions[%s].status must declare types, not expressions; omit it to reuse the hub status schema",
 				previous.APIVersion)
 		}
+		if err := validateReservedStatusFields(previous.Status.Raw); err != nil {
+			return fmt.Errorf("schema.previousVersions[%s]: %w", previous.APIVersion, err)
+		}
+		if err := validateDeprecationWarning(previous); err != nil {
+			return fmt.Errorf("schema.previousVersions[%s].deprecationWarning %w", previous.APIVersion, err)
+		}
+	}
+	return nil
+}
+
+// validateDeprecationWarning applies the API server's rule for a CRD version's
+// deprecationWarning, so a bad value fails the build and not the CRD update.
+func validateDeprecationWarning(previous v1alpha1.PreviousSchemaVersion) error {
+	if !previous.Deprecated {
+		return nil
+	}
+	if len(previous.DeprecationWarning) > 256 {
+		return errors.New("must be at most 256 bytes long")
+	}
+	if !utf8.ValidString(previous.DeprecationWarning) || strings.ContainsFunc(previous.DeprecationWarning, func(r rune) bool { return !unicode.IsPrint(r) }) {
+		return errors.New("must only contain printable UTF-8 characters")
 	}
 	return nil
 }

@@ -421,22 +421,24 @@ func (c *Controller) resolveLatestRevision(
 	gvrStr string,
 	pinning bool,
 ) (revisions.Entry, error) {
-	markUnavailable := c.markResolutionFailed
-	if pinning {
-		markUnavailable = func(ctx context.Context, log logr.Logger, inst *unstructured.Unstructured, format string, args ...any) {
-			c.markRevisionUnavailable(ctx, log, inst, 0, format, args...)
+	// target is the revision the instance is heading for, when that is known.
+	markUnavailable := func(target int64, format string, args ...any) {
+		if pinning {
+			c.markRevisionUnavailable(ctx, log, inst, target, format, args...)
+			return
 		}
+		c.markResolutionFailed(ctx, log, inst, format, args...)
 	}
 
 	entry, ok := c.graphResolver.GetLatestRevision()
 	if !ok {
 		metrics.InstanceGraphResolutionPendingTotal.WithLabelValues(gvrStr).Inc()
-		markUnavailable(ctx, log, inst, "graph not resolved: latest issued revision not found")
+		markUnavailable(keepTargetRevision, "graph not resolved: latest issued revision not found")
 		return revisions.Entry{}, c.delayedRequeue(fmt.Errorf("graph-engine: latest issued revision not available"))
 	}
 	if entry.State == revisions.RevisionStateFailed {
 		metrics.InstanceGraphResolutionFailuresTotal.WithLabelValues(gvrStr, "revision_failed").Inc()
-		markUnavailable(ctx, log, inst, "graph not resolved: latest issued revision %d failed", entry.Revision)
+		markUnavailable(entry.Revision, "graph not resolved: latest issued revision %d failed", entry.Revision)
 		return revisions.Entry{}, requeue.None(fmt.Errorf("graph-engine: latest issued revision %d failed", entry.Revision))
 	}
 	if entry.State != revisions.RevisionStateActive {

@@ -17,6 +17,7 @@ package graph
 import (
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -256,4 +257,47 @@ func TestInstanceSchemaFromCRD(t *testing.T) {
 			assert.Contains(t, got.Properties, "metadata")
 		})
 	}
+}
+
+// The API server refuses these values on the instance CRD, so the build has
+// to refuse them before a graph revision is issued for them.
+func TestGraphBuilderPreviousVersionDeprecationWarning(t *testing.T) {
+	featuregatetesting.SetFeatureGateDuringTest(t, features.FeatureGate, features.MultiVersionSchema, true)
+
+	tests := []struct {
+		name       string
+		deprecated bool
+		warning    string
+		errMsg     string
+	}{
+		{name: "a plain warning builds", deprecated: true, warning: "use v1beta1"},
+		{name: "a warning with a line break is rejected", deprecated: true, warning: "use v1beta1\n", errMsg: "printable"},
+		{name: "a warning over 256 bytes is rejected", deprecated: true, warning: strings.Repeat("版", 100), errMsg: "256 bytes"},
+		{name: "a warning on a version that is not deprecated is not used", warning: "use v1beta1\n"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			previous := previousVersion("v1alpha1", `{"name":"string"}`, "")
+			previous.Deprecated = tt.deprecated
+			previous.DeprecationWarning = tt.warning
+
+			_, err := newUnitTestBuilder().NewResourceGraphDefinition(versionedRGD("v1beta1", nil, previous), defaultRGDConfig)
+			if tt.errMsg == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, "schema.previousVersions[v1alpha1].deprecationWarning")
+			assert.ErrorContains(t, err, tt.errMsg)
+		})
+	}
+}
+
+func TestGraphBuilderReservedStatusFieldsInPreviousVersions(t *testing.T) {
+	featuregatetesting.SetFeatureGateDuringTest(t, features.FeatureGate, features.MultiVersionSchema, true)
+	featuregatetesting.SetFeatureGateDuringTest(t, features.FeatureGate, features.GraphRevisionPinning, true)
+
+	rgd := versionedRGD("v1beta1", nil, previousVersion("v1alpha1", `{"name":"string"}`, `{"graphRevision":"string"}`))
+	_, err := newUnitTestBuilder().NewResourceGraphDefinition(rgd, defaultRGDConfig)
+	require.ErrorContains(t, err, `schema.previousVersions[v1alpha1]: schema.status field "graphRevision" is reserved by kro`)
 }

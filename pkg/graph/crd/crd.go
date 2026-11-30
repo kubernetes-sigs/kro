@@ -134,8 +134,12 @@ func AppendSpokeVersion(
 		}
 	}
 
+	if rgSchema == nil {
+		rgSchema = &v1alpha1.Schema{}
+	}
+
 	var nameSchema *extv1.JSONSchemaProps
-	if rgSchema != nil && rgSchema.Metadata != nil && rgSchema.Metadata.Validation.Name != "" {
+	if rgSchema.Metadata != nil && rgSchema.Metadata.Validation.Name != "" {
 		var err error
 		nameSchema, err = simpleschema.StringSchemaFromMarkers(rgSchema.Metadata.Validation.Name)
 		if err != nil {

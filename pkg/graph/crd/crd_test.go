@@ -328,6 +328,28 @@ func TestSynthesizeCRDSpecValidation(t *testing.T) {
 		assert.Contains(t, spec.Properties, "name")
 	})
 
+	t.Run("required drops the default on spec", func(t *testing.T) {
+		// spec gets default {} when all its fields are optional and some have
+		// defaults. With it, the API server would fill in an omitted spec.
+		spec := extv1.JSONSchemaProps{
+			Type:       "object",
+			Properties: map[string]extv1.JSONSchemaProps{"replicas": {Type: "integer", Default: &extv1.JSON{Raw: []byte("1")}}},
+			Default:    &extv1.JSON{Raw: []byte("{}")},
+		}
+		crd, err := SynthesizeCRD(
+			"example.com", "v1", "Widget",
+			spec, extv1.JSONSchemaProps{Type: "object"},
+			false, extv1.NamespaceScoped,
+			&v1alpha1.Schema{Validation: v1alpha1.SchemaValidation{Spec: "required=true"}},
+		)
+		require.NoError(t, err)
+		root := crd.Spec.Versions[0].Schema.OpenAPIV3Schema
+		assert.Equal(t, []string{"spec"}, root.Required)
+		assert.Nil(t, root.Properties["spec"].Default)
+		// Field defaults are kept, so an empty spec is still filled in.
+		assert.NotNil(t, root.Properties["spec"].Properties["replicas"].Default)
+	})
+
 	t.Run("unsupported markers are rejected", func(t *testing.T) {
 		_, err := synthesize(t, &v1alpha1.Schema{
 			Validation: v1alpha1.SchemaValidation{Spec: "maxLength=3"},

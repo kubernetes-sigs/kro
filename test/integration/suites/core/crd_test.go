@@ -801,6 +801,65 @@ var _ = Describe("CRD", func() {
 			}, 20*time.Second, 250*time.Millisecond).WithContext(ctx).Should(Succeed())
 		})
 
+		It("should reject instances without spec when all spec fields have defaults", func(ctx SpecContext) {
+			// All fields are optional and have defaults, so kro would normally
+			// give spec a default of {} and the API server would fill it in.
+			rgd := generator.NewResourceGraphDefinition("test-spec-required-defaults",
+				generator.WithSchema(
+					"SpecRequiredDefaultsTest", "v1alpha1",
+					map[string]any{
+						"replicas": "integer | default=1",
+					},
+					nil,
+				),
+			)
+			rgd.Spec.Schema.Validation.Spec = "required=true"
+			Expect(env.Client.Create(ctx, rgd)).To(Succeed())
+			DeferCleanup(func(ctx SpecContext) {
+				Expect(env.Client.Delete(ctx, rgd)).To(Succeed())
+			})
+
+			Eventually(func(g Gomega, ctx SpecContext) {
+				g.Expect(env.Client.Get(ctx, types.NamespacedName{Name: rgd.Name}, rgd)).To(Succeed())
+				g.Expect(rgd.Status.State).To(Equal(krov1alpha1.ResourceGraphDefinitionStateActive))
+			}, 30*time.Second, 250*time.Millisecond).WithContext(ctx).Should(Succeed())
+
+			newInstance := func(name string, spec map[string]any) *unstructured.Unstructured {
+				instance := &unstructured.Unstructured{Object: map[string]any{
+					"apiVersion": "kro.run/v1alpha1",
+					"kind":       "SpecRequiredDefaultsTest",
+					"metadata": map[string]any{
+						"name":      name,
+						"namespace": namespace,
+					},
+				}}
+				if spec != nil {
+					instance.Object["spec"] = spec
+				}
+				return instance
+			}
+
+			Eventually(func(g Gomega, ctx SpecContext) {
+				err := env.Client.Create(ctx, newInstance("missing-spec", nil))
+				g.Expect(errors.IsInvalid(err)).To(BeTrue(), "expected an invalid error, got %v", err)
+				g.Expect(err.Error()).To(ContainSubstring("spec: Required value"))
+			}, 20*time.Second, 250*time.Millisecond).WithContext(ctx).Should(Succeed())
+
+			// An empty spec is accepted and its field defaults are still applied.
+			empty := newInstance("empty-spec", map[string]any{})
+			Expect(env.Client.Create(ctx, empty)).To(Succeed())
+			replicas, found, err := unstructured.NestedInt64(empty.Object, "spec", "replicas")
+			Expect(err).ToNot(HaveOccurred())
+			Expect(found).To(BeTrue())
+			Expect(replicas).To(BeEquivalentTo(1))
+
+			Expect(env.Client.Delete(ctx, empty)).To(Succeed())
+			Eventually(func(g Gomega, ctx SpecContext) {
+				err := env.Client.Get(ctx, types.NamespacedName{Name: empty.GetName(), Namespace: namespace}, empty)
+				g.Expect(err).To(MatchError(errors.IsNotFound, "instance should be deleted"))
+			}, 20*time.Second, 250*time.Millisecond).WithContext(ctx).Should(Succeed())
+		})
+
 		It("should update CRD when minimum/maximum markers are removed", func(ctx SpecContext) {
 			rgd := generator.NewResourceGraphDefinition("test-constraint-removal",
 				generator.WithSchema(

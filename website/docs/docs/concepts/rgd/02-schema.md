@@ -473,6 +473,11 @@ schema:
     name: string | required=true
 ```
 
+This also applies when every field in `spec` is optional. Without
+`required=true`, kro defaults an omitted `spec` to `{}` when some of its fields
+have defaults; with it, `spec` must be set, and an empty `spec: {}` still gets
+the field defaults.
+
 The `validation` marker adds a CEL rule on `spec`, which can compare fields
 with each other:
 

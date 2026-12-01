@@ -69,3 +69,30 @@ func TestApplyObjectMarkers(t *testing.T) {
 		})
 	}
 }
+
+func TestApplyObjectMarkersDefault(t *testing.T) {
+	tests := []struct {
+		name        string
+		value       string
+		wantDefault bool
+	}{
+		{name: "required drops the default", value: "required=true"},
+		{name: "not required keeps the default", value: "required=false", wantDefault: true},
+		{name: "other markers keep the default", value: `description="settings"`, wantDefault: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			parent := &extv1.JSONSchemaProps{Type: "object"}
+			// The default kro sets on spec when all its fields are optional and
+			// some of them have defaults.
+			schema := &extv1.JSONSchemaProps{Type: "object", Default: &extv1.JSON{Raw: []byte("{}")}}
+			require.NoError(t, ApplyObjectMarkers(tt.value, "spec", schema, parent))
+			if tt.wantDefault {
+				assert.NotNil(t, schema.Default)
+			} else {
+				assert.Nil(t, schema.Default)
+			}
+		})
+	}
+}

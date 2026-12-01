@@ -16,6 +16,7 @@ package simpleschema
 
 import (
 	"fmt"
+	"slices"
 
 	extv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 )
@@ -39,6 +40,8 @@ func ToOpenAPISpec(obj map[string]any, customTypes map[string]any) (*extv1.JSONS
 // ApplyObjectMarkers applies marker-only SimpleSchema syntax to an object
 // schema that the caller has already built, such as the instance spec. key is
 // the object's name in parent; the required marker adds it to parent.Required.
+// A required object keeps no default: the API server would otherwise fill it
+// in before validation, so an omitted object would still be accepted.
 func ApplyObjectMarkers(value, key string, schema, parent *extv1.JSONSchemaProps) error {
 	markers, err := ParseMarkers(value)
 	if err != nil {
@@ -54,7 +57,13 @@ func ApplyObjectMarkers(value, key string, schema, parent *extv1.JSONSchemaProps
 		}
 	}
 
-	return applyMarkers(schema, markers, key, parent)
+	if err := applyMarkers(schema, markers, key, parent); err != nil {
+		return err
+	}
+	if slices.Contains(parent.Required, key) {
+		schema.Default = nil
+	}
+	return nil
 }
 
 // StringSchemaFromMarkers converts marker-only SimpleSchema syntax into an

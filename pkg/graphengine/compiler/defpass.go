@@ -36,11 +36,12 @@ func (ctx *CompilationContext) inferDefSchemas(
 	topo []string,
 	ancestors []string,
 ) error {
-	for _, id := range topo {
+	isDef := func(id string) bool {
 		n := nodes[id]
-		if n.Kind != NodeKindDef || nodeSchemas[id] != nil {
-			continue
-		}
+		return n != nil && n.Kind == NodeKindDef && nodeSchemas[id] == nil
+	}
+	deps := func(id string) []string { return nodes[id].HardDepIDs() }
+	for _, layer := range defschema.Layers(topo, isDef, deps) {
 		dynIDs, dynListIDs := schemalessIdentifiers(nodes, celSchemas, ancestors)
 		env, provider, err := krocel.TypedEnvironmentWithIDsAndProvider(
 			celSchemas,
@@ -49,34 +50,37 @@ func (ctx *CompilationContext) inferDefSchemas(
 			krocel.WithRuntimeLibrary(false),
 		)
 		if err != nil {
-			return fmt.Errorf("compile node %q: build typed CEL environment: %w", id, err)
+			return fmt.Errorf("compile node %q: build typed CEL environment: %w", layer[0], err)
 		}
 		bc := newBuildContext(env, provider, ctx.fieldCache, ctx.costLimit)
-		iteratorTypes, err := validateAndCompileForEach(bc, n)
-		if err != nil {
-			return fmt.Errorf("compile node %q: %w", id, err)
-		}
-		compileEnv, err := bc.extendWithIterators(bc.env, iteratorTypes)
-		if err != nil {
-			return fmt.Errorf("compile node %q: extend env with iterators: %w", id, err)
-		}
-		exprTypes := make(map[string]*cel.Type, len(n.Variables))
-		for _, v := range n.Variables {
-			checked, err := bc.compile(compileEnv, v.Expression)
+		for _, id := range layer {
+			n := nodes[id]
+			iteratorTypes, err := validateAndCompileForEach(bc, n)
 			if err != nil {
-				return fmt.Errorf("compile node %q: variable at %q (%q): %w", id, v.Path, v.Expression.UserExpression(), err)
+				return fmt.Errorf("compile node %q: %w", id, err)
 			}
-			exprTypes[v.Path] = checked.OutputType()
-		}
-		sch, err := defschema.Infer(n.Object.Object, exprTypes, provider)
-		if err != nil {
-			return fmt.Errorf("compile node %q: infer def schema: %w", id, err)
-		}
-		nodeSchemas[id] = sch
-		if n.IsCollection() {
-			celSchemas[id] = ctx.fieldCache.WrapAsList(sch)
-		} else {
-			celSchemas[id] = sch
+			compileEnv, err := bc.extendWithIterators(bc.env, iteratorTypes)
+			if err != nil {
+				return fmt.Errorf("compile node %q: extend env with iterators: %w", id, err)
+			}
+			exprTypes := make(map[string]*cel.Type, len(n.Variables))
+			for _, v := range n.Variables {
+				checked, err := bc.compile(compileEnv, v.Expression)
+				if err != nil {
+					return fmt.Errorf("compile node %q: variable at %q (%q): %w", id, v.Path, v.Expression.UserExpression(), err)
+				}
+				exprTypes[v.Path] = checked.OutputType()
+			}
+			sch, err := defschema.Infer(n.Object.Object, exprTypes, provider)
+			if err != nil {
+				return fmt.Errorf("compile node %q: infer def schema: %w", id, err)
+			}
+			nodeSchemas[id] = sch
+			if n.IsCollection() {
+				celSchemas[id] = ctx.fieldCache.WrapAsList(sch)
+			} else {
+				celSchemas[id] = sch
+			}
 		}
 	}
 	return nil

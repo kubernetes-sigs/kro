@@ -73,22 +73,22 @@ func (b *Builder) inferDefSchemas(
 	inspector *ast.Inspector,
 	instanceSchema *spec.Schema,
 ) error {
-	for _, id := range topologicalOrder {
-		node := nodes[id]
-		if node.Meta.Type != NodeTypeDef {
-			continue
-		}
+	isDef := func(id string) bool { return nodes[id].Meta.Type == NodeTypeDef }
+	deps := func(id string) []string { return nodes[id].Meta.Dependencies }
+	for _, layer := range defschema.Layers(topologicalOrder, isDef, deps) {
 		celSchemas := collectNodeSchemas(c, nodes, schemas)
 		celSchemas[SchemaVarName] = instanceSchema
 		bc, err := b.typedBuildContext(c, celSchemas)
 		if err != nil {
-			return fmt.Errorf("failed to create CEL environment for def %q: %w", id, err)
+			return fmt.Errorf("failed to create CEL environment for def %q: %w", layer[0], err)
 		}
-		sch, err := inferDefSchema(bc, node, inspector)
-		if err != nil {
-			return fmt.Errorf("failed to infer def %q: %w", id, err)
+		for _, id := range layer {
+			sch, err := inferDefSchema(bc, nodes[id], inspector)
+			if err != nil {
+				return fmt.Errorf("failed to infer def %q: %w", id, err)
+			}
+			schemas[id] = sch
 		}
-		schemas[id] = sch
 	}
 	return nil
 }

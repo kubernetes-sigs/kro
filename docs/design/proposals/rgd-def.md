@@ -58,10 +58,22 @@ spec:
               image: nginx
 ```
 
+In this example both the `pod` and `config` nodes get a dependency on the `def`
+node `naming`. No state for the `def` node is written to the cluster. Like other
+nodes, it is evaluated in topological order on each reconcile.
+
 ### Implementation
 
 We will need to edit the RGD CRD to add a new untyped `def` field on the same
 level as `template` and `externalRef`.
+
+`def` nodes behave like regular nodes, so the same limits apply to them.
+
+1. A node's `readyWhen` can only read the node itself. It cannot read any other
+   node, including a `def`.
+2. A `def` whose fields read the `def` itself fails to build with `self
+   references are not allowed`. Cycles are rejected too, whether they are
+   between `def` nodes or go through a resource.
 
 The shared graph engine makes implementing `def` nodes simple, and much of the
 work can be reused. The RGD adapter translates a `def` resource into a Graph
@@ -92,13 +104,15 @@ phases:
 3. Build the dependency graph. A names-only inspector finds each node's
    references in its fields, `forEach`, `includeWhen` and `readyWhen`. This
    needs no types. Then check for cycles and topologically sort.
-4. **New:** infer `def` schemas. Visit `def` nodes in topological order. For
-   each one, assemble the schemas known so far (resources, earlier `def` nodes
-   and `schema`) into a typed CEL environment and compile each of its
-   expressions. Build the `def` schema from its literal structure and the
-   checked output type of each expression. A `def` with `forEach` types its
+4. **New:** infer `def` schemas. Group the `def` nodes into layers. A `def`
+   that reads no other `def` is in the first layer, and a `def` that reads
+   another `def` goes in the layer after it. For each layer in order, assemble
+   the schemas known so far (resources, `schema`, and `def` nodes from earlier
+   layers) into one typed CEL environment and compile the expressions of every
+   `def` in the layer. Build each `def` schema from its literal structure and
+   the checked output type of each expression. A `def` with `forEach` types its
    iterator variables from the `forEach` expression, and its schema is wrapped
-   as a list. Add the schema to the type map.
+   as a list. Add the schemas to the type map before the next layer.
 5. Build the final typed CEL environment from all schemas and validate every
    node. This checks each expression against the type of its target field, that
    `includeWhen` and `readyWhen` return bool, and that `forEach` returns a
@@ -107,6 +121,70 @@ phases:
    environment, and their output types become the status schema of the instance
    CRD. A status field that references a `def` field gets that field's type.
 7. Emit the Graph and the CRD.
+
+### `def` nodes with `forEach`
+
+`def` nodes in RGD support `forEach`, matching Graph. This allows use cases like
+the example below.
+
+```
+apiVersion: kro.run/v1alpha1
+kind: ResourceGraphDefinition
+metadata:
+  name: regional-config
+spec:
+  schema:
+    apiVersion: v1alpha1
+    kind: RegionalConfig
+    spec:
+      app: string
+      regions: "[]string"
+  resources:
+    - id: labels
+      forEach:
+        - region: ${schema.spec.regions}
+      def:
+        full: ${schema.spec.app + '-' + region}
+    - id: cms
+      forEach:
+        - label: ${labels}
+      template:
+        apiVersion: v1
+        kind: ConfigMap
+        metadata:
+          name: ${label.full + '-cm'}
+```
+
+In RGD, a resource with `forEach` must use every iterator in an identity field,
+such as `metadata.name`, so each item becomes a distinct object. A `def` creates
+no object and has no identity, so this rule does not apply to it. Its iterators
+do not need to appear anywhere in particular, and the list may contain duplicate
+values.
+
+We can skip these checks for `def` nodes because they are not needed, and
+allowing duplicate values in a `def` list does no harm. This matches Graph. It
+does not check iterator use at build time, and it reports duplicate identities
+when it applies.
+
+### Performance implications
+
+Typing a `def` needs a CEL environment that knows the types of everything the
+`def` reads. Building that environment is the main cost of compiling a `def`.
+The suggested type checking approach groups `def` nodes into layers and builds
+1 environment for each layer. A `def` that reads no other `def` goes in the
+first layer, and a `def` that reads other `def` nodes goes 1 layer after the
+deepest one it reads.
+
+The cost depends on the longest chain of `def` nodes that read each other, not
+on how many `def` nodes there are. 99 `def` nodes that all read the same `def`
+take 2 layers. Independent chains share layers, so a chain of 5 and a chain of 3
+take 5 layers, not 8.
+
+We expect long dependency chains of `def` nodes to be rare, so most RGDs with
+many `def` nodes will only need a few builds of the CEL environment. In the
+CoreDNS example, 100 `def` nodes with a maximum depth of 5 compile in 35 ms, up
+from 5 ms with no `def` nodes. Even the worst case is unlikely to be noticed by
+users. A chain of 100 `def` nodes in a row compiles in about 450 ms.
 
 ### Graph `def` node compile gaps
 
@@ -143,6 +221,27 @@ then reports this error at compile time instead of at runtime. This is a
 behavior change for Graph: a Graph with a type error in a `def` that compiled
 before will fail to compile.
 
+### Deletion
+
+RGD deletion does not depend on the CEL environment. It relies on listing
+objects from the API server and using the `internal.kro.run/apply-order`
+annotation to decide order, so deleting an RGD instance needs no special
+handling for `def` nodes.
+
+There is a gap in how `internal.kro.run/apply-order` is calculated today. It
+ignores `def` nodes. For an RGD like this:
+
+```
+ConfigMap a -> def node b -> ConfigMap c
+```
+
+ConfigMap a and ConfigMap c get the same apply order. The same is true for
+Graph, but there the annotation is informational only, so it is not a bug until
+`def` nodes are exposed in RGD.
+
+The `apply-order` calculation will be updated to track depth through `def`
+nodes, so that deletion order is honored.
+
 ### Feature gating plan
 
 The RGD change will be behind a feature gate for at least a release, in line
@@ -152,7 +251,9 @@ feature without breaking as many customers.
 ### Testing
 
 We will add unit, integration, and end-to-end tests that cover the new type
-checking and `def` nodes in RGD, plus the parity test described above.
+checking and `def` nodes in RGD. A parity test compiles the same RGD through the
+RGD builder and the Graph compiler and asserts that the `def` schemas match, so
+the 2 loops around the shared inference function cannot drift apart.
 
 ### Alternatives
 
@@ -169,7 +270,7 @@ Graph compiler and the RGD builder infer the same types. An alternative is to
 add the inference only to the RGD builder and leave Graph as it is.
 
 We prefer the shared package for two reasons. The compiler's current inference
-is replaced, not added to, so sharing doesn't add much code. Graph users would 
+is replaced, not added to, so sharing doesn't add much code. Graph users would
 also not benefit and see runtime errors that we could have found at compile time.
 
 ### Differences from KREP
@@ -181,6 +282,8 @@ the same feature as a `variable` node. This proposal differs in 4 ways.
 - A `def` runs on the shared graph engine through the RGD adapter. KREP-011
   added a new node type to the RGD runtime.
 - A `def` key may match its own id. KREP-011 rejected that. Graph allows it, so
-  we follow Graph.
+  we follow Graph. This is not a self-reference, which is still rejected. It
+  lets a user define a node `variableA` with a field `variableA`, and reference
+  it as `variableA.variableA`.
 - Type inference works as in KREP-011, but the inference function is shared with
   the Graph compiler, so Graph gets it too.

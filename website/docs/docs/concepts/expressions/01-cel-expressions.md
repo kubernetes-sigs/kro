@@ -442,6 +442,10 @@ image: '${schema.spec.env == "prod" ? "nginx:stable" : "nginx:latest"}'
 replicas: ${schema.spec.?replicas.orValue(3)}
 ```
 
+:::warning Quote expressions that contain `: `
+A ternary's `: ` or a map literal such as `{"key": "value"}` is also YAML mapping syntax. Unquoted, YAML fails to parse the manifest (for example, `mapping values are not allowed here` from `kubectl apply`). Wrap the whole value in single quotes, as in the example above. Expressions without `: ` do not need quotes.
+:::
+
 ### Building Complex Objects
 
 Create objects inline:

@@ -21,6 +21,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -96,6 +97,58 @@ var _ = Describe("ResourceGraphDefinition def", func() {
 			g.Expect(state).To(Equal("ACTIVE"))
 			full, _, _ := unstructured.NestedString(instance.Object, "status", "fullName")
 			g.Expect(full).To(Equal("myapp-prod-cfg"))
+		}, 30*time.Second, time.Second).WithContext(ctx).Should(Succeed())
+	})
+
+	It("deletes an instance whose resource names come from def nodes", func(ctx SpecContext) {
+		rgd := generator.NewResourceGraphDefinition("rgd-def-delete",
+			generator.WithSchema("RgdDefDelete", "v1alpha1",
+				map[string]any{"app": "string", "regions": "[]string"}, nil),
+			generator.WithDef("naming", map[string]any{
+				"prefix": "${schema.spec.app + '-del'}",
+			}, nil, nil, nil),
+			generator.WithDef("labels",
+				map[string]any{"full": "${naming.prefix + '-' + region}"},
+				[]krov1alpha1.ForEachDimension{{"region": "${schema.spec.regions}"}},
+				nil, nil),
+			generator.WithResource("cm", map[string]any{
+				"apiVersion": "v1",
+				"kind":       "ConfigMap",
+				"metadata":   map[string]any{"name": "${naming.prefix + '-cfg'}"},
+			}, nil, nil),
+			generator.WithResourceCollection("cms", map[string]any{
+				"apiVersion": "v1",
+				"kind":       "ConfigMap",
+				"metadata":   map[string]any{"name": "${label.full + '-cm'}"},
+			}, []krov1alpha1.ForEachDimension{{"label": "${labels}"}}, nil, nil),
+		)
+		Expect(env.Client.Create(ctx, rgd)).To(Succeed())
+		DeferCleanup(func(ctx SpecContext) { _ = env.Client.Delete(ctx, rgd) })
+		waitActive(ctx, rgd)
+
+		instance := newInstance("RgdDefDelete", "del", map[string]any{
+			"app": "myapp", "regions": []any{"east", "west"},
+		})
+		Expect(env.Client.Create(ctx, instance)).To(Succeed())
+
+		names := []string{"myapp-del-cfg", "myapp-del-east-cm", "myapp-del-west-cm"}
+		for _, n := range names {
+			Eventually(func(g Gomega, ctx SpecContext) {
+				g.Expect(env.Client.Get(ctx, types.NamespacedName{Name: n, Namespace: namespace}, &corev1.ConfigMap{})).To(Succeed())
+			}, 30*time.Second, time.Second).WithContext(ctx).Should(Succeed())
+		}
+
+		Expect(env.Client.Delete(ctx, instance)).To(Succeed())
+
+		for _, n := range names {
+			Eventually(func(g Gomega, ctx SpecContext) {
+				err := env.Client.Get(ctx, types.NamespacedName{Name: n, Namespace: namespace}, &corev1.ConfigMap{})
+				g.Expect(apierrors.IsNotFound(err)).To(BeTrue(), "%s should be deleted, got %v", n, err)
+			}, 30*time.Second, time.Second).WithContext(ctx).Should(Succeed())
+		}
+		Eventually(func(g Gomega, ctx SpecContext) {
+			err := env.Client.Get(ctx, types.NamespacedName{Name: "del", Namespace: namespace}, instance)
+			g.Expect(apierrors.IsNotFound(err)).To(BeTrue(), "instance should be gone, got %v", err)
 		}, 30*time.Second, time.Second).WithContext(ctx).Should(Succeed())
 	})
 

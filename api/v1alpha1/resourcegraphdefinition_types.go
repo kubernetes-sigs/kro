@@ -145,6 +145,14 @@ type Schema struct {
 	// Metadata configures instance metadata validation and metadata applied to the generated CRD.
 	// +kubebuilder:validation:Optional
 	Metadata *CRDMetadata `json:"metadata,omitempty"`
+	// Scale, when set, adds a scale subresource to the generated CRD. This enables
+	// kubectl scale, the HorizontalPodAutoscaler, and KEDA to drive a replica count
+	// on instances by reading and writing a field on the instance itself. The
+	// referenced spec field is typically fed into a resource's forEach to fan the
+	// instance out into that many copies. See KREP-007.
+	//
+	// +kubebuilder:validation:Optional
+	Scale *ScaleSubresource `json:"scale,omitempty"`
 	// Validation defines constraints on instance fields.
 	// +kubebuilder:validation:Optional
 	Validation SchemaValidation `json:"validation,omitempty,omitzero"`
@@ -157,6 +165,32 @@ type SchemaValidation struct {
 	// Example: "required=true"
 	// +kubebuilder:validation:Optional
 	Spec string `json:"spec,omitempty"`
+}
+
+// ScaleSubresource configures the scale subresource on the generated instance CRD.
+// It mirrors Kubernetes' CustomResourceSubresourceScale so the scale endpoint, HPA,
+// KEDA, and `kubectl scale` all work against instances of the generated CRD.
+type ScaleSubresource struct {
+	// SpecReplicasPath is a dot-path (e.g. ".spec.count") to an integer field in the
+	// instance spec holding the desired replica count. Autoscalers write here.
+	//
+	// +kubebuilder:validation:Required
+	// +kubebuilder:validation:Pattern=`^\.spec(\.[a-zA-Z][a-zA-Z0-9]*)+$`
+	SpecReplicasPath string `json:"specReplicasPath"`
+	// StatusReplicasPath is a dot-path (e.g. ".status.replicas") to an integer field
+	// in the instance status reporting the observed count. Autoscalers read here.
+	// Project it from resources via a CEL status expression.
+	//
+	// +kubebuilder:validation:Required
+	// +kubebuilder:validation:Pattern=`^\.status(\.[a-zA-Z][a-zA-Z0-9]*)+$`
+	StatusReplicasPath string `json:"statusReplicasPath"`
+	// LabelSelectorPath is an optional dot-path (e.g. ".status.selector") to a string
+	// label-selector field in status. The HorizontalPodAutoscaler uses it to find the
+	// pods whose metrics drive scaling. Not needed for kubectl scale or KEDA.
+	//
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:validation:Pattern=`^\.status(\.[a-zA-Z][a-zA-Z0-9]*)+$`
+	LabelSelectorPath string `json:"labelSelectorPath,omitempty"`
 }
 
 // CRDMetadata configures instance metadata validation and metadata applied to the generated CRD.

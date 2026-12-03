@@ -311,3 +311,40 @@ func TestCompareVersions(t *testing.T) {
 		})
 	}
 }
+
+func TestCompareVersions_ScaleSubresource(t *testing.T) {
+	baseSchema := func() *v1.CustomResourceValidation {
+		return &v1.CustomResourceValidation{
+			OpenAPIV3Schema: &v1.JSONSchemaProps{Type: "object"},
+		}
+	}
+	withStatus := &v1.CustomResourceSubresources{Status: &v1.CustomResourceSubresourceStatus{}}
+	withScale := func(spec string) *v1.CustomResourceSubresources {
+		return &v1.CustomResourceSubresources{
+			Status: &v1.CustomResourceSubresourceStatus{},
+			Scale:  &v1.CustomResourceSubresourceScale{SpecReplicasPath: spec, StatusReplicasPath: ".status.replicas"},
+		}
+	}
+	ver := func(sub *v1.CustomResourceSubresources) []v1.CustomResourceDefinitionVersion {
+		return []v1.CustomResourceDefinitionVersion{{Name: "v1", Served: true, Schema: baseSchema(), Subresources: sub}}
+	}
+
+	t.Run("adding scale is non-breaking", func(t *testing.T) {
+		report, err := CompareVersions(ver(withStatus), ver(withScale(".spec.count")))
+		require.NoError(t, err)
+		assert.False(t, report.HasBreakingChanges())
+		assert.True(t, report.HasChanges())
+	})
+	t.Run("removing scale is breaking", func(t *testing.T) {
+		report, err := CompareVersions(ver(withScale(".spec.count")), ver(withStatus))
+		require.NoError(t, err)
+		assert.True(t, report.HasBreakingChanges())
+		assert.Equal(t, "version.subresources.scale", report.BreakingChanges[0].Path)
+	})
+	t.Run("changing scale path is non-breaking", func(t *testing.T) {
+		report, err := CompareVersions(ver(withScale(".spec.count")), ver(withScale(".spec.workers")))
+		require.NoError(t, err)
+		assert.False(t, report.HasBreakingChanges())
+		assert.True(t, report.HasChanges())
+	})
+}

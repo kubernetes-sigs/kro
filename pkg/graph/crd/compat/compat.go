@@ -73,6 +73,20 @@ func CompareVersions(oldVersions, newVersions []v1.CustomResourceDefinitionVersi
 		report.AddBreakingChange("version.subresources.status", PropertyRemoved, "", "")
 	}
 
+	// Scale subresource: external consumers (HPA, KEDA, kubectl scale) depend on
+	// /scale, so removing it is breaking. Adding it or changing its paths is safe
+	// and only needs to trigger a CRD re-apply.
+	oldScale := oldVersion.Subresources != nil && oldVersion.Subresources.Scale != nil
+	newScale := newVersion.Subresources != nil && newVersion.Subresources.Scale != nil
+	switch {
+	case oldScale && !newScale:
+		report.AddBreakingChange("version.subresources.scale", PropertyRemoved, "", "")
+	case !oldScale && newScale:
+		report.AddNonBreakingChange("version.subresources.scale", PropertyAdded, "", "")
+	case oldScale && newScale && !equality.Semantic.DeepEqual(oldVersion.Subresources.Scale, newVersion.Subresources.Scale):
+		report.AddNonBreakingChange("version.subresources.scale", PropertyAdded, "", "")
+	}
+
 	// Additional printer columns are not part of the schema, so they wouldn't
 	// otherwise be caught above. Record any change so the CRD still gets updated.
 	if !equality.Semantic.DeepEqual(oldVersion.AdditionalPrinterColumns, newVersion.AdditionalPrinterColumns) {

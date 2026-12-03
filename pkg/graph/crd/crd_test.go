@@ -615,3 +615,54 @@ func TestNewCRDSchema(t *testing.T) {
 		})
 	}
 }
+
+func TestSynthesizeCRD_ScaleSubresource(t *testing.T) {
+	specSchema := extv1.JSONSchemaProps{
+		Type: "object",
+		Properties: map[string]extv1.JSONSchemaProps{"count": {Type: "integer"}},
+	}
+	statusSchema := extv1.JSONSchemaProps{
+		Type: "object",
+		Properties: map[string]extv1.JSONSchemaProps{
+			"replicas": {Type: "integer"},
+			"selector": {Type: "string"},
+		},
+	}
+
+	t.Run("scale set with selector", func(t *testing.T) {
+		rgSchema := &v1alpha1.Schema{Scale: &v1alpha1.ScaleSubresource{
+			SpecReplicasPath:   ".spec.count",
+			StatusReplicasPath: ".status.replicas",
+			LabelSelectorPath:  ".status.selector",
+		}}
+		crd, err := SynthesizeCRD("kro.run", "v1alpha1", "WebAppFleet",
+			specSchema, statusSchema, true, extv1.NamespaceScoped, rgSchema)
+		require.NoError(t, err)
+		sc := crd.Spec.Versions[0].Subresources.Scale
+		require.NotNil(t, sc)
+		assert.Equal(t, ".spec.count", sc.SpecReplicasPath)
+		assert.Equal(t, ".status.replicas", sc.StatusReplicasPath)
+		require.NotNil(t, sc.LabelSelectorPath)
+		assert.Equal(t, ".status.selector", *sc.LabelSelectorPath)
+	})
+
+	t.Run("scale set without selector", func(t *testing.T) {
+		rgSchema := &v1alpha1.Schema{Scale: &v1alpha1.ScaleSubresource{
+			SpecReplicasPath:   ".spec.count",
+			StatusReplicasPath: ".status.replicas",
+		}}
+		crd, err := SynthesizeCRD("kro.run", "v1alpha1", "WebAppFleet",
+			specSchema, statusSchema, true, extv1.NamespaceScoped, rgSchema)
+		require.NoError(t, err)
+		require.NotNil(t, crd.Spec.Versions[0].Subresources.Scale)
+		assert.Nil(t, crd.Spec.Versions[0].Subresources.Scale.LabelSelectorPath)
+	})
+
+	t.Run("scale nil leaves status-only subresources", func(t *testing.T) {
+		crd, err := SynthesizeCRD("kro.run", "v1alpha1", "WebApp",
+			specSchema, statusSchema, true, extv1.NamespaceScoped, &v1alpha1.Schema{})
+		require.NoError(t, err)
+		assert.Nil(t, crd.Spec.Versions[0].Subresources.Scale)
+		assert.NotNil(t, crd.Spec.Versions[0].Subresources.Status)
+	})
+}

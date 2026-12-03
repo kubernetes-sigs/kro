@@ -95,9 +95,7 @@ func newCRD(group, apiVersion, kind string, schema *extv1.JSONSchemaProps, scope
 					Schema: &extv1.CustomResourceValidation{
 						OpenAPIV3Schema: schema,
 					},
-					Subresources: &extv1.CustomResourceSubresources{
-						Status: &extv1.CustomResourceSubresourceStatus{},
-					},
+					Subresources: newCRDSubresources(rgSchema),
 					AdditionalPrinterColumns: newCRDAdditionalPrinterColumns(rgSchema.AdditionalPrinterColumns),
 				},
 			},
@@ -170,4 +168,24 @@ func SetCRDStatus(crd *extv1.CustomResourceDefinition, status extv1.JSONSchemaPr
 	if len(crd.Spec.Versions) > 0 && crd.Spec.Versions[0].Schema != nil {
 		crd.Spec.Versions[0].Schema.OpenAPIV3Schema.Properties["status"] = status
 	}
+}
+
+// newCRDSubresources builds the subresources block for the generated CRD. Status
+// is always enabled; Scale is added only when the RGD schema opts in.
+func newCRDSubresources(rgSchema *v1alpha1.Schema) *extv1.CustomResourceSubresources {
+	sub := &extv1.CustomResourceSubresources{
+		Status: &extv1.CustomResourceSubresourceStatus{},
+	}
+	if rgSchema != nil && rgSchema.Scale != nil {
+		scale := &extv1.CustomResourceSubresourceScale{
+			SpecReplicasPath:   rgSchema.Scale.SpecReplicasPath,
+			StatusReplicasPath: rgSchema.Scale.StatusReplicasPath,
+		}
+		if rgSchema.Scale.LabelSelectorPath != "" {
+			lsp := rgSchema.Scale.LabelSelectorPath
+			scale.LabelSelectorPath = &lsp
+		}
+		sub.Scale = scale
+	}
+	return sub
 }

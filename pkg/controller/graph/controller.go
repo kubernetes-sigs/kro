@@ -404,7 +404,7 @@ func (r *Reconciler) reconcileGraph(ctx context.Context, g *expv1alpha1.Graph) e
 		marker.ResourcesApplyFailed(applyErr.Error())
 	}
 
-	r.reportWatchHealth(marker, key)
+	r.reportWatchHealth(marker, g, result.Unwatched)
 
 	// Clean and soft applies record the current identity. A hard partial apply
 	// fills a missing identity without replacing one needed for earlier resources.
@@ -567,20 +567,42 @@ func (r *Reconciler) persistContributions(
 	})
 }
 
-// reportWatchHealth writes WatchesHealthy from the declared watch set.
-func (r *Reconciler) reportWatchHealth(marker *ConditionsMarker, key client.ObjectKey) {
+// reportWatchHealth writes WatchesHealthy from the declared watch set and the
+// watches the executor skipped because the Graph's identity may not watch them.
+func (r *Reconciler) reportWatchHealth(marker *ConditionsMarker, g *expv1alpha1.Graph, unwatched []executor.Unwatched) {
 	if r.Router == nil {
 		return
 	}
-	h := r.Router.Coordinator().WatchHealth(key)
+	h := r.Router.Coordinator().WatchHealth(client.ObjectKeyFromObject(g))
 	switch {
 	case len(h.Blocked) > 0:
 		marker.WatchesBlocked(h.Describe())
+	case len(unwatched) > 0:
+		marker.WatchesNotPermitted(describeUnwatched(serviceAccountUsername(g), unwatched))
 	case len(h.Pending) > 0:
 		marker.WatchesPending(h.Describe())
 	default:
 		marker.WatchesHealthy()
 	}
+}
+
+func describeUnwatched(user string, unwatched []executor.Unwatched) string {
+	parts := make([]string, 0, len(unwatched))
+	for _, u := range unwatched {
+		p := u.GVR.String()
+		if u.Namespace != "" {
+			p += " in " + u.Namespace
+		}
+		if u.Err != nil {
+			// The error text goes to the log only; it can vary between attempts
+			// and would rewrite the condition on every reconcile.
+			p += " (access review failed)"
+		}
+		parts = append(parts, p)
+	}
+	slices.Sort(parts)
+	return user + " may not watch these kinds, so changes to them are not detected until the next reconcile: " +
+		strings.Join(parts, ", ")
 }
 
 // watcherFor returns a per-Graph Watcher when a Router is
@@ -953,6 +975,11 @@ func (m *ConditionsMarker) WatchesHealthy() {
 // WatchesBlocked marks WatchesHealthy=False with reason "WatchBlocked".
 func (m *ConditionsMarker) WatchesBlocked(msg string) {
 	m.cs.SetFalse(WatchesHealthy, "WatchBlocked", msg)
+}
+
+// WatchesNotPermitted marks WatchesHealthy=False with reason "WatchNotPermitted".
+func (m *ConditionsMarker) WatchesNotPermitted(msg string) {
+	m.cs.SetFalse(WatchesHealthy, "WatchNotPermitted", msg)
 }
 
 // WatchesPending marks WatchesHealthy=Unknown with reason "WatchesPending".

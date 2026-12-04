@@ -331,6 +331,38 @@ spec:
                     x-kubernetes-validations:
                     - message: plural is immutable
                       rule: self == oldSelf
+                  scale:
+                    description: |-
+                      Scale, when set, adds a scale subresource to the generated CRD. This enables
+                      kubectl scale, the HorizontalPodAutoscaler, and KEDA to drive a replica count
+                      on instances by reading and writing a field on the instance itself. The
+                      referenced spec field is typically fed into a resource's forEach to fan the
+                      instance out into that many copies. See KREP-007.
+                    properties:
+                      labelSelectorPath:
+                        description: |-
+                          LabelSelectorPath is an optional dot-path (e.g. ".status.selector") to a string
+                          label-selector field in status. The HorizontalPodAutoscaler uses it to find the
+                          pods whose metrics drive scaling. Not needed for kubectl scale or KEDA.
+                        pattern: ^\.status(\.[a-zA-Z][a-zA-Z0-9]*)+$
+                        type: string
+                      specReplicasPath:
+                        description: |-
+                          SpecReplicasPath is a dot-path (e.g. ".spec.count") to an integer field in the
+                          instance spec holding the desired replica count. Autoscalers write here.
+                        pattern: ^\.spec(\.[a-zA-Z][a-zA-Z0-9]*)+$
+                        type: string
+                      statusReplicasPath:
+                        description: |-
+                          StatusReplicasPath is a dot-path (e.g. ".status.replicas") to an integer field
+                          in the instance status reporting the observed count. Autoscalers read here.
+                          Project it from resources via a CEL status expression.
+                        pattern: ^\.status(\.[a-zA-Z][a-zA-Z0-9]*)+$
+                        type: string
+                    required:
+                    - specReplicasPath
+                    - statusReplicasPath
+                    type: object
                   scope:
                     default: Namespaced
                     description: |-

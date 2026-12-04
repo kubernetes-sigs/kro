@@ -95,7 +95,7 @@ func newCRD(group, apiVersion, kind string, schema *extv1.JSONSchemaProps, scope
 					Schema: &extv1.CustomResourceValidation{
 						OpenAPIV3Schema: schema,
 					},
-					Subresources: newCRDSubresources(rgSchema),
+					Subresources:             newCRDSubresources(rgSchema),
 					AdditionalPrinterColumns: newCRDAdditionalPrinterColumns(rgSchema.AdditionalPrinterColumns),
 				},
 			},

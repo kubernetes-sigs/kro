@@ -618,7 +618,7 @@ func TestNewCRDSchema(t *testing.T) {
 
 func TestSynthesizeCRD_ScaleSubresource(t *testing.T) {
 	specSchema := extv1.JSONSchemaProps{
-		Type: "object",
+		Type:       "object",
 		Properties: map[string]extv1.JSONSchemaProps{"count": {Type: "integer"}},
 	}
 	statusSchema := extv1.JSONSchemaProps{

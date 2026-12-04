@@ -1,0 +1,27 @@
+apiVersion: kro.run/v1alpha1
+kind: ResourceGraphDefinition
+metadata:
+  name: webapp-fleet
+spec:
+  schema:
+    apiVersion: v1alpha1
+    kind: WebAppFleet
+    spec:
+      image: string | default="nginx:1.27"
+      count: integer | default=1 minimum=0 maximum=50
+    status:
+      replicas: ${size(apps)}
+    scale:
+      specReplicasPath: .spec.count
+      statusReplicasPath: .status.replicas
+  resources:
+    - id: apps
+      forEach:
+        - i: ${lists.range(schema.spec.count)}
+      template:
+        apiVersion: kro.run/v1alpha1
+        kind: WebApp
+        metadata:
+          name: ${schema.metadata.name + '-' + string(i)}
+        spec:
+          image: ${schema.spec.image}

@@ -1,0 +1,7 @@
+apiVersion: kro.run/v1alpha1
+kind: WebAppFleet
+metadata:
+  name: shop
+spec:
+  image: nginx:1.27
+  count: 2

@@ -5237,3 +5237,70 @@ func buildRGResourceForTest(b *Builder, p *parser.Parser, res *krov1alpha1.Resou
 	node, _, err := b.buildResourceNode(p, rs, instanceNamespaced)
 	return node, err
 }
+
+// TestNewResourceGraphDefinition_ScaleValidation verifies that scale subresource
+// paths are validated against the synthesized instance schema: a valid scale
+// compiles and carries the subresource end-to-end, while a path pointing at a
+// missing spec or status field makes NewResourceGraphDefinition return an error.
+func TestNewResourceGraphDefinition_ScaleValidation(t *testing.T) {
+	builder := newUnitTestBuilder()
+
+	// mkRGD builds a minimal RGD with a spec.count integer, a single ConfigMap
+	// resource, the given status body, and the given scale subresource.
+	mkRGD := func(scale *krov1alpha1.ScaleSubresource, status map[string]any) *krov1alpha1.ResourceGraphDefinition {
+		rgd := generator.NewResourceGraphDefinition("webapp-fleet",
+			generator.WithSchema(
+				"WebAppFleet", "v1alpha1",
+				map[string]any{"count": "integer | default=1"},
+				status,
+			),
+			generator.WithResource("cm", map[string]any{
+				"apiVersion": "v1",
+				"kind":       "ConfigMap",
+				"metadata": map[string]any{
+					"name": "${schema.metadata.name}-cm",
+				},
+				"data": map[string]any{
+					"count": "${string(schema.spec.count)}",
+				},
+			}, nil, nil),
+		)
+		rgd.Spec.Schema.Scale = scale
+		return rgd
+	}
+
+	validStatus := map[string]any{"replicas": "${schema.spec.count}"}
+
+	t.Run("valid scale compiles and CRD carries subresource", func(t *testing.T) {
+		rgd := mkRGD(&krov1alpha1.ScaleSubresource{
+			SpecReplicasPath:   ".spec.count",
+			StatusReplicasPath: ".status.replicas",
+		}, validStatus)
+		g, err := builder.NewResourceGraphDefinition(rgd, defaultRGDConfig)
+		require.NoError(t, err)
+		require.NotNil(t, g.CRD)
+		require.NotEmpty(t, g.CRD.Spec.Versions)
+		require.NotNil(t, g.CRD.Spec.Versions[0].Subresources)
+		require.NotNil(t, g.CRD.Spec.Versions[0].Subresources.Scale)
+	})
+
+	t.Run("spec path missing field fails", func(t *testing.T) {
+		rgd := mkRGD(&krov1alpha1.ScaleSubresource{
+			SpecReplicasPath:   ".spec.nope",
+			StatusReplicasPath: ".status.replicas",
+		}, validStatus)
+		_, err := builder.NewResourceGraphDefinition(rgd, defaultRGDConfig)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "scale")
+	})
+
+	t.Run("status path missing field fails", func(t *testing.T) {
+		rgd := mkRGD(&krov1alpha1.ScaleSubresource{
+			SpecReplicasPath:   ".spec.count",
+			StatusReplicasPath: ".status.missing",
+		}, validStatus)
+		_, err := builder.NewResourceGraphDefinition(rgd, defaultRGDConfig)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "status")
+	})
+}

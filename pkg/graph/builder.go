@@ -177,6 +177,21 @@ func (b *Builder) NewResourceGraphDefinition(originalCR *v1alpha1.ResourceGraphD
 	}
 
 	crd.SetCRDStatus(instanceCRD, *statusSchema, true)
+	if rgd.Spec.Schema.Scale != nil {
+		statusWrapper := &extv1.JSONSchemaProps{
+			Type:       "object",
+			Properties: map[string]extv1.JSONSchemaProps{"status": *statusSchema},
+		}
+		sc := rgd.Spec.Schema.Scale
+		if err := crd.ValidateScaleField(statusWrapper, sc.StatusReplicasPath, "integer"); err != nil {
+			return nil, fmt.Errorf("resourcegraphdefinition %q: scale.statusReplicasPath: %w", rgd.Name, err)
+		}
+		if sc.LabelSelectorPath != "" {
+			if err := crd.ValidateScaleField(statusWrapper, sc.LabelSelectorPath, "string"); err != nil {
+				return nil, fmt.Errorf("resourcegraphdefinition %q: scale.labelSelectorPath: %w", rgd.Name, err)
+			}
+		}
+	}
 	g.CRD = instanceCRD
 	return g, nil
 }
@@ -224,6 +239,15 @@ func synthesizeInstanceCRD(rgd *v1alpha1.ResourceGraphDefinition) (*extv1.Custom
 	)
 	if err != nil {
 		return nil, nil, "", fmt.Errorf("failed to synthesize instance CRD: %w", err)
+	}
+	if rgd.Spec.Schema.Scale != nil {
+		specWrapper := &extv1.JSONSchemaProps{
+			Type:       "object",
+			Properties: map[string]extv1.JSONSchemaProps{"spec": *instanceSpecSchema},
+		}
+		if err := crd.ValidateScaleField(specWrapper, rgd.Spec.Schema.Scale.SpecReplicasPath, "integer"); err != nil {
+			return nil, nil, "", fmt.Errorf("resourcegraphdefinition %q: scale.specReplicasPath: %w", rgd.Name, err)
+		}
 	}
 	schemaWithoutStatus, err := getSchemaWithoutStatus(instanceCRD)
 	if err != nil {

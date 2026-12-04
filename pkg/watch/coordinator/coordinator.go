@@ -609,9 +609,10 @@ func (c *Coordinator[K]) findOrphanedGVRsLocked(gvrs []schema.GroupVersionResour
 	return orphaned
 }
 
-// stopWatches releases the coordinator's retention on the given GVRs. Must NOT
-// hold c.mu — ReleaseWatch acquires the Manager's lock and nesting them would
-// invite deadlocks if the Manager ever calls back into the coordinator.
+// stopWatches releases the coordinator's retention on the given GVRs. Callers
+// must not hold c.mu, and c.mu is never held across a Manager call: nesting
+// them would invite deadlocks if the Manager ever calls back into the
+// coordinator.
 //
 // TODO(nblaskey): release is immediate. An owner that drops a GVR and
 // re-declares it moments later (spec edit then revert) pays a full informer

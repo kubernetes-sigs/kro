@@ -282,7 +282,7 @@ func (c *Coordinator[K]) WatchHealth(key K) kwatch.Health {
 				h.Blocked = make(map[schema.GroupVersionResource]error)
 			}
 			h.Blocked[gvr] = st.BlockedErr
-		case st.Exists && !st.Synced:
+		case !st.Exists || !st.Synced:
 			h.Pending = append(h.Pending, gvr)
 		}
 	}
@@ -620,6 +620,15 @@ func (c *Coordinator[K]) findOrphanedGVRsLocked(gvrs []schema.GroupVersionResour
 func (c *Coordinator[K]) stopWatches(gvrs []schema.GroupVersionResource) {
 	for _, gvr := range gvrs {
 		c.watches.ReleaseWatch(gvr, ownerCoordinator)
+		// The orphan decision was made under c.mu. An owner that enrolled since
+		// found the informer still running, so its EnsureWatch did nothing.
+		c.mu.RLock()
+		reclaimed := len(c.scalarIndex[gvr]) > 0 || len(c.collectionIndex[gvr]) > 0
+		c.mu.RUnlock()
+		if reclaimed {
+			c.watches.EnsureWatch(gvr, ownerCoordinator)
+			continue
+		}
 		c.log.V(1).Info("Stopped orphaned child watch", "gvr", gvr)
 	}
 }

@@ -1014,3 +1014,30 @@ func TestWatchHealth_PendingThenHealthy(t *testing.T) {
 	assert.Empty(t, h.Blocked)
 	assert.Equal(t, []schema.GroupVersionResource{gvrB}, h.Pending)
 }
+
+// TestStopWatches_KeepsInformerForOwnerEnrolledAfterOrphanCheck replays the
+// handoff race: owner A decides gvrA is orphaned and releases it after owner
+// B has enrolled. B must keep its informer.
+func TestStopWatches_KeepsInformerForOwnerEnrolledAfterOrphanCheck(t *testing.T) {
+	c, _, _ := newTestCoordinator(t, nil)
+	b := c.For("owner-b")
+	require.NoError(t, b.Watch(scalarReq("n1", gvrA, "cm-1", "ns")))
+	b.Done(true)
+	require.True(t, c.watches.WatchState(gvrA).Exists)
+
+	c.stopWatches([]schema.GroupVersionResource{gvrA})
+
+	assert.True(t, c.watches.WatchState(gvrA).Exists, "an enrolled owner must keep its informer")
+}
+
+func TestWatchHealth_MissingInformerIsPending(t *testing.T) {
+	c, _, _ := newTestCoordinator(t, nil)
+	w := c.For("owner-a")
+	require.NoError(t, w.Watch(scalarReq("n1", gvrA, "cm-1", "ns")))
+	w.Done(true)
+	c.watches.ReleaseWatch(gvrA, ownerCoordinator)
+	require.False(t, c.watches.WatchState(gvrA).Exists)
+
+	h := c.WatchHealth("owner-a")
+	assert.Equal(t, []schema.GroupVersionResource{gvrA}, h.Pending, "a declared kind with no informer is not healthy")
+}

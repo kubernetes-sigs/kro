@@ -61,7 +61,7 @@ PRs potentially in scope for v0.10:
 | OwnerReferences & Deletion Policy | [KREP-004](https://github.com/kubernetes-sigs/kro/pull/763) | — | Draft. RGD/CRD lifecycle (distinct from KREP-014 which covers instance resources). |
 | Level-Based Topological Sorting | [KREP-005](https://github.com/kubernetes-sigs/kro/pull/859) | — | KREP draft |
 | Propagation Control | [KREP-006](https://github.com/kubernetes-sigs/kro/pull/861) | — | KREP in review |
-| Horizontal Scaling (Scale subresource) | [KREP-007](https://github.com/kubernetes-sigs/kro/pull/866) | — | Open |
+| Horizontal Scaling (Scale subresource) | [KREP-007](https://github.com/kubernetes-sigs/kro/pull/866) | [#866](https://github.com/kubernetes-sigs/kro/pull/866) | Impl in progress |
 | Versioning Support | [KREP-009](https://github.com/kubernetes-sigs/kro/pull/935) | — | Open. Follow-on from KREP-013 (graph revisions). |
 | Multi-Cluster (Cluster Targets) | [KREP-012](https://github.com/kubernetes-sigs/kro/pull/1064) | [#1223](https://github.com/kubernetes-sigs/kro/pull/1223) | KREP in review, impl started |
 | Resource Lifecycles | [KREP-014](https://github.com/kubernetes-sigs/kro/pull/1091) | — | KREP in review |
@@ -97,7 +97,7 @@ Gates when mutations propagate to instances. `propagateWhen` CEL expressions con
 
 ### Horizontal Scaling (KREP-007)
 
-Adds scale subresource support to kro-generated CRDs, enabling HPA integration and `kubectl scale` for RGD instances.
+Adds opt-in scale subresource support to kro-generated CRDs, enabling HPA/KEDA integration and `kubectl scale` for RGD instances. An RGD author enables it with a `scale` block on the schema that names three paths: `specReplicasPath` (required, an integer spec field like `.spec.count`), `statusReplicasPath` (required, an integer status field like `.status.replicas`), and `labelSelectorPath` (optional, a string status field exposing a label selector for HPA pod discovery). The canonical pattern feeds the scaled spec field into a `forEach` so that scaling fans a single instance out into N whole compositions — `kubectl scale`, an HPA, or KEDA write the replica count through `/scale`, and the status replica field (projected via CEL, e.g. `replicas: ${size(apps)}`) tracks how many compositions exist.
 
 ### Versioning Support (KREP-009)
 

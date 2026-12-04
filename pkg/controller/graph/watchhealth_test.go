@@ -163,3 +163,64 @@ func TestWatchesHealthyCondition_HealthyIsTrueAndStable(t *testing.T) {
 	require.NotNil(t, wh)
 	assert.Equal(t, first, wh.LastTransitionTime, "identical state must not rewrite the condition")
 }
+
+// TestWatchesHealthyCondition_NotPermittedThenPermitted drives a Graph whose identity may not watch ConfigMaps.
+func TestWatchesHealthyCondition_NotPermittedThenPermitted(t *testing.T) {
+	router := watchrouter.NewRouter(logr.Discard(), watchrouter.Config{}, metadatafake.NewSimpleMetadataClient(metadatafake.NewTestScheme()))
+	t.Cleanup(router.Manager().Shutdown)
+	g := graph("g", withFinalizer)
+	cl := newClient(t, g)
+	cmGVR := schema.GroupVersionResource{Version: "v1", Resource: "configmaps"}
+	ex := &fakeExecutor{applyResult: executor.ApplyResult{
+		Unwatched: []executor.Unwatched{{GVR: cmGVR, Namespace: "default"}},
+	}}
+	r := &Reconciler{
+		Client:   cl,
+		Compiler: &fakeCompiler{program: &compiler.Program{Nodes: map[string]*compiler.Node{"cm": {}}}},
+		Registry: registry.New(),
+		Executor: ex,
+		Router:   router,
+	}
+	req := ctrl.Request{NamespacedName: types.NamespacedName{Namespace: "default", Name: "g"}}
+
+	_, err := r.Reconcile(context.Background(), req)
+	require.NoError(t, err)
+
+	got := &expv1alpha1.Graph{}
+	require.NoError(t, cl.Get(context.Background(), client.ObjectKeyFromObject(g), got))
+	wh := findCond(got, WatchesHealthy)
+	require.NotNil(t, wh, "WatchesHealthy must be written")
+	assert.Equal(t, metav1.ConditionFalse, wh.Status, "a skipped watch must not read as healthy")
+	require.NotNil(t, wh.Reason)
+	assert.Equal(t, "WatchNotPermitted", *wh.Reason)
+	require.NotNil(t, wh.Message)
+	assert.Contains(t, *wh.Message, "system:serviceaccount:default:default")
+	assert.Contains(t, *wh.Message, "configmaps in default")
+	ready := findCond(got, Ready)
+	require.NotNil(t, ready)
+	assert.Equal(t, metav1.ConditionTrue, ready.Status, "a skipped watch must not fail readiness")
+
+	ex.applyResult = executor.ApplyResult{}
+	_, err = r.Reconcile(context.Background(), req)
+	require.NoError(t, err)
+	require.NoError(t, cl.Get(context.Background(), client.ObjectKeyFromObject(g), got))
+	wh = findCond(got, WatchesHealthy)
+	require.NotNil(t, wh)
+	assert.Equal(t, metav1.ConditionTrue, wh.Status, "condition clears once the watch is permitted")
+}
+
+// TestDescribeUnwatched_StableAcrossErrors pins that the message ignores the access review error text.
+func TestDescribeUnwatched_StableAcrossErrors(t *testing.T) {
+	cm := schema.GroupVersionResource{Version: "v1", Resource: "configmaps"}
+	sec := schema.GroupVersionResource{Version: "v1", Resource: "secrets"}
+	msg := func(err error) string {
+		return describeUnwatched("system:serviceaccount:ns:sa", []executor.Unwatched{
+			{GVR: sec, Namespace: "ns", Err: err},
+			{GVR: cm, Namespace: "ns"},
+		})
+	}
+	a := msg(fmt.Errorf("timeout, request id 1"))
+	assert.Equal(t, a, msg(fmt.Errorf("timeout, request id 2")))
+	assert.Equal(t, "system:serviceaccount:ns:sa may not watch these kinds, so changes to them are not detected "+
+		"until the next reconcile: /v1, Resource=configmaps in ns, /v1, Resource=secrets in ns (access review failed)", a)
+}

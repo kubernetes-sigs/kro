@@ -52,6 +52,9 @@ func TestSimple_CanWatch_DeniedSkipsWatchButApplies(t *testing.T) {
 	}
 	assert.Contains(t, names, "cm", "the applied object must still be tracked")
 	assert.NotContains(t, res.Unresolved, "cm", "a skipped drift watch must not mark the node unresolved")
+	require.Len(t, res.Unwatched, 1, "the skipped watch must be reported")
+	assert.Equal(t, schema.GroupVersionResource{Version: "v1", Resource: "configmaps"}, res.Unwatched[0].GVR)
+	assert.NoError(t, res.Unwatched[0].Err, "a denial is not an access review error")
 }
 
 // An inconclusive CanWatch check (non-nil error) is treated as a skip, not a
@@ -72,6 +75,8 @@ func TestSimple_CanWatch_InconclusiveSkipsWatchButApplies(t *testing.T) {
 	assert.Empty(t, w.reqs, "an inconclusive access review skips the watch")
 	assert.True(t, cmExists(t, cl, "cm"), "the object must still be applied")
 	assert.NotContains(t, res.Unresolved, "cm")
+	require.Len(t, res.Unwatched, 1, "the skipped watch must be reported")
+	assert.EqualError(t, res.Unwatched[0].Err, "access review unavailable")
 }
 
 // When CanWatch permits, the drift watch IS registered as normal.
@@ -87,8 +92,9 @@ func TestSimple_CanWatch_AllowedRegistersWatch(t *testing.T) {
 		return true, nil
 	}
 
-	_, err := ex.Apply(context.Background(), compileAndBuild(t, scalarCMGraph("cm")), w)
+	res, err := ex.Apply(context.Background(), compileAndBuild(t, scalarCMGraph("cm")), w)
 	require.NoError(t, err)
+	assert.Empty(t, res.Unwatched, "a permitted watch is not reported as unwatched")
 
 	require.Len(t, w.reqs, 1, "a permitted GVR must register its scalar drift watch")
 	assert.Equal(t, "cm", w.reqs[0].Name)

@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 
 	expv1alpha1 "github.com/kubernetes-sigs/kro/api/v1alpha1"
@@ -114,6 +115,19 @@ type ApplyResult struct {
 	// or deleted, only released (SSA field-manager removal) when the patch
 	// node is gone.
 	Contributions []Contribution
+	// Unwatched lists the kinds whose drift watch was skipped because the
+	// applying identity may not watch them. Only the impersonated Graph path
+	// skips watches.
+	Unwatched []Unwatched
+}
+
+// Unwatched is one kind, in one namespace scope, that the applying identity
+// may not watch, so changes to it are not detected.
+type Unwatched struct {
+	GVR       schema.GroupVersionResource
+	Namespace string
+	// Err is set when the access review itself failed; nil means denied.
+	Err error
 }
 
 // Contribution identifies fields a patch node applied to a target resource

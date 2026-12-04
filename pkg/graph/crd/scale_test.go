@@ -60,3 +60,27 @@ func TestValidateScaleField(t *testing.T) {
 		require.Error(t, ValidateScaleField(nil, ".spec.count", "integer"))
 	})
 }
+
+func TestScaleFieldIsImmutable(t *testing.T) {
+	root := objSchema(map[string]extv1.JSONSchemaProps{
+		"spec": *objSchema(map[string]extv1.JSONSchemaProps{
+			"count": {
+				Type: "integer",
+				XValidations: extv1.ValidationRules{
+					{Rule: "self == oldSelf", Message: "field is immutable"},
+				},
+			},
+			"mutable": {Type: "integer"},
+		}),
+	})
+
+	t.Run("immutable field returns true", func(t *testing.T) {
+		assert.True(t, ScaleFieldIsImmutable(root, ".spec.count"))
+	})
+	t.Run("mutable field returns false", func(t *testing.T) {
+		assert.False(t, ScaleFieldIsImmutable(root, ".spec.mutable"))
+	})
+	t.Run("unresolvable path returns false", func(t *testing.T) {
+		assert.False(t, ScaleFieldIsImmutable(root, ".spec.missing"))
+	})
+}

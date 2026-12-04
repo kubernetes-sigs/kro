@@ -5291,7 +5291,7 @@ func TestNewResourceGraphDefinition_ScaleValidation(t *testing.T) {
 		}, validStatus)
 		_, err := builder.NewResourceGraphDefinition(rgd, defaultRGDConfig)
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "scale")
+		assert.Contains(t, err.Error(), "scale.specReplicasPath")
 	})
 
 	t.Run("status path missing field fails", func(t *testing.T) {
@@ -5301,6 +5301,33 @@ func TestNewResourceGraphDefinition_ScaleValidation(t *testing.T) {
 		}, validStatus)
 		_, err := builder.NewResourceGraphDefinition(rgd, defaultRGDConfig)
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "status")
+		assert.Contains(t, err.Error(), "scale.statusReplicasPath")
+	})
+
+	t.Run("immutable spec field fails", func(t *testing.T) {
+		rgd := generator.NewResourceGraphDefinition("webapp-fleet",
+			generator.WithSchema(
+				"WebAppFleet", "v1alpha1",
+				map[string]any{"count": "integer | default=1 immutable=true"},
+				validStatus,
+			),
+			generator.WithResource("cm", map[string]any{
+				"apiVersion": "v1",
+				"kind":       "ConfigMap",
+				"metadata": map[string]any{
+					"name": "${schema.metadata.name}-cm",
+				},
+				"data": map[string]any{
+					"count": "${string(schema.spec.count)}",
+				},
+			}, nil, nil),
+		)
+		rgd.Spec.Schema.Scale = &krov1alpha1.ScaleSubresource{
+			SpecReplicasPath:   ".spec.count",
+			StatusReplicasPath: ".status.replicas",
+		}
+		_, err := builder.NewResourceGraphDefinition(rgd, defaultRGDConfig)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "mutable")
 	})
 }

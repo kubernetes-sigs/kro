@@ -248,6 +248,9 @@ func synthesizeInstanceCRD(rgd *v1alpha1.ResourceGraphDefinition) (*extv1.Custom
 		if err := crd.ValidateScaleField(specWrapper, rgd.Spec.Schema.Scale.SpecReplicasPath, "integer"); err != nil {
 			return nil, nil, "", fmt.Errorf("resourcegraphdefinition %q: scale.specReplicasPath: %w", rgd.Name, err)
 		}
+		if crd.ScaleFieldIsImmutable(specWrapper, rgd.Spec.Schema.Scale.SpecReplicasPath) {
+			return nil, nil, "", fmt.Errorf("resourcegraphdefinition %q: scale.specReplicasPath %q must be mutable; remove the immutable marker", rgd.Name, rgd.Spec.Schema.Scale.SpecReplicasPath)
+		}
 	}
 	schemaWithoutStatus, err := getSchemaWithoutStatus(instanceCRD)
 	if err != nil {

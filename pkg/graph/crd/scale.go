@@ -50,3 +50,34 @@ func ValidateScaleField(schema *extv1.JSONSchemaProps, dotPath, wantType string)
 	}
 	return fmt.Errorf("scale path %q: empty path", dotPath)
 }
+
+// ScaleFieldIsImmutable reports whether the field at dotPath in schema carries
+// an immutability validation rule (self == oldSelf), which makes the scale
+// subresource unusable because /scale writes to that field would be rejected.
+func ScaleFieldIsImmutable(schema *extv1.JSONSchemaProps, dotPath string) bool {
+	if schema == nil {
+		return false
+	}
+	segments := strings.Split(strings.TrimPrefix(dotPath, "."), ".")
+	cur := schema
+	for i, seg := range segments {
+		if cur.Properties == nil {
+			return false
+		}
+		next, ok := cur.Properties[seg]
+		if !ok {
+			return false
+		}
+		if i == len(segments)-1 {
+			for _, rule := range next.XValidations {
+				if rule.Rule == "self == oldSelf" {
+					return true
+				}
+			}
+			return false
+		}
+		copied := next
+		cur = &copied
+	}
+	return false
+}

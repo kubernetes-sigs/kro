@@ -42,10 +42,10 @@ func (r *instanceRevisions) heldAt(recorded int64) *instanceRevisions {
 	return &instanceRevisions{Current: recorded, Target: r.Target}
 }
 
-// settled holds the recorded revision when a hard failure applied nothing and
-// contributed nothing beyond the instance's own status.
-func (r *instanceRevisions) settled(recorded int64, hardErr bool, result executor.ApplyResult, inst *unstructured.Unstructured) *instanceRevisions {
-	if hardErr && len(result.Applied) == 0 && !contributedBeyondOwnStatus(result.Contributions, inst) {
+// settled holds the recorded revision when a failed cycle, soft or hard, applied
+// nothing and contributed nothing beyond the instance's own status.
+func (r *instanceRevisions) settled(recorded int64, failed bool, result executor.ApplyResult, inst *unstructured.Unstructured) *instanceRevisions {
+	if failed && len(result.Applied) == 0 && !contributedBeyondOwnStatus(result.Contributions, inst) {
 		return r.heldAt(recorded)
 	}
 	return r

@@ -82,7 +82,7 @@ _Appears in:_
 | `topologicalOrder` _string array_ | TopologicalOrder is the ordered list of resource IDs based on dependencies. |  |  |
 | `conditions` _[Conditions](#conditions)_ | Conditions represent the latest available observations of the GraphRevision state.<br />GraphRevision exposes GraphVerified plus aggregate Ready. |  |  |
 | `resources` _[ResourceInformation](#resourceinformation) array_ | Resources provides detailed information about each resource in the graph. |  |  |
-| `celEnvironmentVersion` _string_ | CELEnvironmentVersion records the kro version that compiled this<br />snapshot. The kro version determines the CEL environment (available<br />functions and their semantics) a revision was verified against. |  |  |
+| `celEnvironmentVersion` _string_ | CELEnvironmentVersion is the kro version that first compiled this snapshot.<br />Informational: set once and never read; a later kro compiles it again. |  |  |
 
 
 #### ResourceGraphDefinitionSnapshot

@@ -106,6 +106,20 @@ func TestGraphBuilderPreviousVersions(t *testing.T) {
 			errMsg: "must declare types, not expressions",
 		},
 		{
+			name:   "previous version status with an unterminated expression is rejected",
+			gateOn: true,
+			rgd: versionedRGD("v1beta1", nil,
+				previousVersion("v1alpha1", specRaw, `{"name":"${config.metadata.name"}`)),
+			errMsg: "must declare types, not expressions",
+		},
+		{
+			name:   "previous version status with an expression in a nested list is rejected",
+			gateOn: true,
+			rgd: versionedRGD("v1beta1", nil,
+				previousVersion("v1alpha1", specRaw, `{"nested":{"names":["prefix-${config.metadata.name}"]}}`)),
+			errMsg: "must declare types, not expressions",
+		},
+		{
 			name:   "valid previous version yields a two-version CRD",
 			gateOn: true,
 			rgd: versionedRGD("v1beta1", nil,

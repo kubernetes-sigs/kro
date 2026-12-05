@@ -269,7 +269,7 @@ func (c *Controller) reconcileViaGraphEngine(
 	// executor.Apply above, under its own field manager — the controller no
 	// longer projects them here, so the two writers stay on disjoint fields.
 	degraded := hardErr
-	revs = revs.settled(recorded, hardErr, applyResult, inst)
+	revs = revs.settled(recorded, applyErr != nil, applyResult, inst)
 
 	if err := c.persistGraphEngineStatus(ctx, inst, wireStatus, rt, rgd, degraded, revs, hasAuthorConditions); err != nil {
 		log.Error(err, "graph-engine: status persist failed")

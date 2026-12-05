@@ -123,7 +123,7 @@ kubectl get gr -l kro.run/graph-revision-hash=a1b2c3d4e5f6
 | `status.conditions`       | `GraphVerified` (compilation result) and aggregate `Ready`   |
 | `status.topologicalOrder` | Resource creation order derived from the compiled graph      |
 | `status.resources`        | Per-resource dependency information from the compiled graph  |
-| `status.celEnvironmentVersion` | kro version that compiled this revision, and therefore the CEL environment it was verified against (requires `GraphRevisionPinning`) |
+| `status.celEnvironmentVersion` | kro version that first compiled this revision, and therefore the CEL environment it was first verified against. Informational, set once (requires `GraphRevisionPinning`) |
 
 ### Labels
 

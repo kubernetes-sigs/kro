@@ -59,3 +59,23 @@ func TestUpdateStatusRecordsCELEnvironmentVersion(t *testing.T) {
 		})
 	}
 }
+
+// A later kro must not restamp a revision: the version would then be the same
+// on every revision and say nothing about when each one was compiled.
+func TestUpdateStatusStampsCELEnvironmentVersionOnce(t *testing.T) {
+	featuregatetesting.SetFeatureGateDuringTest(t, features.FeatureGate, features.GraphRevisionPinning, true)
+
+	obj := newTestGraphRevision("cel-env")
+	obj.Status.CELEnvironmentVersion = "v0.0.1-earlier"
+	cl := fake.NewClientBuilder().WithScheme(graphRevisionTestScheme(t)).
+		WithStatusSubresource(&internalv1alpha1.GraphRevision{}).
+		WithObjects(obj).Build()
+	reconciler := &GraphRevisionReconciler{Client: cl}
+
+	require.NoError(t, reconciler.updateStatus(context.Background(), obj, []string{"cm"}, nil))
+
+	stored := &internalv1alpha1.GraphRevision{}
+	require.NoError(t, cl.Get(context.Background(), client.ObjectKeyFromObject(obj), stored))
+	assert.Equal(t, "v0.0.1-earlier", stored.Status.CELEnvironmentVersion)
+	assert.Equal(t, []string{"cm"}, stored.Status.TopologicalOrder, "the rest of the status is still written")
+}

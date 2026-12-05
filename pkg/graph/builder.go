@@ -303,32 +303,17 @@ func validateDeprecationWarning(previous v1alpha1.PreviousSchemaVersion) error {
 }
 
 // containsCELExpression reports whether any string leaf of a SimpleSchema
-// document embeds a CEL expression.
+// document embeds a CEL expression. A malformed one counts: it is not a type.
 func containsCELExpression(raw []byte) bool {
 	if len(raw) == 0 {
 		return false
 	}
-	var document any
+	document := map[string]any{}
 	if err := yaml.Unmarshal(raw, &document); err != nil {
 		return false
 	}
-	return valueContainsExpression(document)
-}
-
-func valueContainsExpression(value any) bool {
-	switch typed := value.(type) {
-	case string:
-		return strings.Contains(typed, "${")
-	case map[string]any:
-		for _, nested := range typed {
-			if valueContainsExpression(nested) {
-				return true
-			}
-		}
-	case []any:
-		return slices.ContainsFunc(typed, valueContainsExpression)
-	}
-	return false
+	expressions, _, err := parser.ParseSchemalessResource(document)
+	return err != nil || len(expressions) > 0
 }
 
 // appendPreviousVersions adds every declared previous version to the

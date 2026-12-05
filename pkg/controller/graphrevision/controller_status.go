@@ -59,10 +59,9 @@ func (r *GraphRevisionReconciler) updateStatus(
 		dc.Status.Conditions = obj.Status.Conditions
 		dc.Status.TopologicalOrder = topologicalOrder
 		dc.Status.Resources = resources
-		if features.FeatureGate.Enabled(features.GraphRevisionPinning) {
-			// The kro version determines the CEL environment a revision was
-			// compiled and verified against: there is no separate CEL
-			// environment version.
+		if features.FeatureGate.Enabled(features.GraphRevisionPinning) && dc.Status.CELEnvironmentVersion == "" {
+			// Stamped once: restamping on every kro restart would show the
+			// running version on all revisions and hide an upgrade.
 			dc.Status.CELEnvironmentVersion = version.GetVersionInfo().GitVersion
 		}
 

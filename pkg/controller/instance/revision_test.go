@@ -17,6 +17,7 @@ package instance
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -34,6 +35,7 @@ import (
 	"github.com/kubernetes-sigs/kro/pkg/features"
 	"github.com/kubernetes-sigs/kro/pkg/graph/revisions"
 	"github.com/kubernetes-sigs/kro/pkg/graphengine/compiler"
+	"github.com/kubernetes-sigs/kro/pkg/graphengine/executor"
 	"github.com/kubernetes-sigs/kro/pkg/metadata"
 	testk8s "github.com/kubernetes-sigs/kro/pkg/testutil/k8s"
 )
@@ -343,6 +345,22 @@ func specWithSecondResource(first, name string) *v1alpha1.ResourceGraphDefinitio
 	return spec
 }
 
+// specWaitingOnAbsentRef is a ConfigMap that reads an externalRef nothing
+// created, so the cycle stays data-pending and applies nothing.
+func specWaitingOnAbsentRef(name string) *v1alpha1.ResourceGraphDefinitionSpec {
+	spec := testRGDSpecWithConfigMap(name, "")
+	spec.Resources[0].Template.Raw = []byte(fmt.Sprintf(
+		`{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":%q,"namespace":"default"},"data":{"key":"${absent.data.key}"}}`, name))
+	spec.Resources = append(spec.Resources, &v1alpha1.Resource{
+		ID: "absent",
+		ExternalRef: &v1alpha1.ExternalRef{
+			APIVersion: "v1", Kind: "ConfigMap",
+			Metadata: v1alpha1.ExternalRefMetadata{Name: "absent", Namespace: "default"},
+		},
+	})
+	return spec
+}
+
 // status.graphRevision is the revision whose resources the instance has. A
 // cycle that fails before anything of the target landed must not move it.
 func TestReconcileViaGraphEngine_GraphRevisionMovesOnlyWithItsResources(t *testing.T) {
@@ -355,6 +373,7 @@ func TestReconcileViaGraphEngine_GraphRevisionMovesOnlyWithItsResources(t *testi
 		failPatch   string
 		wantCurrent int64
 		wantApplied []string
+		wantState   v1alpha1.InstanceState
 	}{
 		{
 			name:        "rejected before apply keeps the recorded revision",
@@ -381,6 +400,21 @@ func TestReconcileViaGraphEngine_GraphRevisionMovesOnlyWithItsResources(t *testi
 			wantCurrent: 2,
 			wantApplied: []string{"cm-rev2"},
 		},
+		{
+			name:        "data-pending cycle that applied nothing keeps the recorded revision",
+			recorded:    1,
+			revisionTwo: specWaitingOnAbsentRef("cm-rev2"),
+			wantCurrent: 1,
+			wantState:   v1alpha1.InstanceStateInProgress,
+		},
+		{
+			name:        "not-ready cycle after a resource landed moves it",
+			recorded:    1,
+			revisionTwo: testRGDSpecWithConfigMap("cm-rev2", "${cm.data.key == 'other'}"),
+			wantCurrent: 2,
+			wantApplied: []string{"cm-rev2"},
+			wantState:   v1alpha1.InstanceStateInProgress,
+		},
 	}
 
 	for _, tt := range tests {
@@ -394,13 +428,19 @@ func TestReconcileViaGraphEngine_GraphRevisionMovesOnlyWithItsResources(t *testi
 			c, stored := revisionTwoController(t, inst, tt.revisionTwo, &failingPatchClient{Client: rc, name: tt.failPatch})
 			c.reconcileConfig.RolloutStrategy = v1alpha1.RolloutStrategyManual
 
-			require.Error(t, c.reconcileViaGraphEngine(context.Background(), inst, &fakeInstanceWatcher{}))
+			err := c.reconcileViaGraphEngine(context.Background(), inst, &fakeInstanceWatcher{})
+			require.Error(t, err)
+			wantState := v1alpha1.InstanceStateError
+			if tt.wantState != "" {
+				wantState = tt.wantState
+				require.ErrorIs(t, err, executor.ErrNotReady)
+			}
 			assert.ElementsMatch(t, tt.wantApplied, storedConfigMapNames(t, rc))
 
 			obj := stored()
 			assertStatusRevision(t, obj, "graphRevision", tt.wantCurrent)
 			assertStatusRevision(t, obj, "targetGraphRevision", 2, "the revision the instance is heading for stays visible")
-			assert.Equal(t, string(v1alpha1.InstanceStateError), obj.Object["status"].(map[string]any)["state"])
+			assert.Equal(t, string(wantState), obj.Object["status"].(map[string]any)["state"])
 		})
 	}
 }

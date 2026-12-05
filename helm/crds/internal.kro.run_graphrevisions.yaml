@@ -542,9 +542,8 @@ spec:
             properties:
               celEnvironmentVersion:
                 description: |-
-                  CELEnvironmentVersion records the kro version that compiled this
-                  snapshot. The kro version determines the CEL environment (available
-                  functions and their semantics) a revision was verified against.
+                  CELEnvironmentVersion is the kro version that first compiled this snapshot.
+                  Informational: set once and never read; a later kro compiles it again.
                 type: string
               conditions:
                 description: |-

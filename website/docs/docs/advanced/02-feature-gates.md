@@ -173,6 +173,11 @@ status:
   targetGraphRevision: 3 # the revision it is moving to
 ```
 
+`graphRevision` moves to the target once a reconcile applies or patches at
+least one resource of that revision, or completes without error. It does not
+mean every resource has converged, and a reconcile that fails before anything
+of the target is applied leaves it unchanged.
+
 Both fields are owned by kro: an RGD that declares `graphRevision` or
 `targetGraphRevision` in `schema.status` is rejected at build time. Revision
 garbage collection (`--rgd-max-graph-revisions`) keeps any revision an instance

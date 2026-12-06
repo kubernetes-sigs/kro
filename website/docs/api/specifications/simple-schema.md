@@ -258,8 +258,27 @@ mode: string | enum="debug,info,warn,error" default="info"
 - `listType=atomic|set|map`: Specifies how Kubernetes should treat the array for merge operations
 - `listMapKey=fieldName`: Specifies which field(s) to use as keys when `listType=map` (can be repeated for composite keys)
 - `validation="<CEL rule>"`: A [CEL validation rule](https://kubernetes.io/docs/reference/using-api/cel/) evaluated by the API server against the field's value, available as `self`. For example `validation="self <= 10 || self % 2 == 0"`
+- `selectable=true`: Publish the field on the generated CRD as a [selectable field](https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/#field-selectors). See [Selectable fields](#selectable-fields).
 
 Markers follow the type after a single `|` and are separated by spaces, as in the examples above.
+
+### Selectable fields
+
+`selectable=true` copies the field into `spec.versions[].selectableFields` on the generated CRD, so instances can be filtered on the API server:
+
+```bash
+kubectl get applications --field-selector spec.environment=prod
+```
+
+```simpleschema
+environment: string | default="dev" selectable=true
+region: string | required=true selectable=true
+replicas: integer | default=1
+```
+
+Kubernetes accepts only string, integer, and boolean fields, including enums of those types. The JSON path has to point at a scalar, so the marker is rejected on numbers, objects, and arrays, and on any field nested inside an array or a map. A CRD version allows at most 8 selectable fields. `selectable=false` does not publish the field. On a type alias, `selectable=true` applies everywhere that alias is used unless the use site sets `selectable=false`.
+
+The marker is read from the instance spec and from custom types that spec uses. Status fields are CEL expressions, so they cannot be marked.
 
 ### String Validation Markers
 

@@ -16,6 +16,7 @@ The schema section specifies:
 - **Status fields**: What runtime information kro surfaces from managed resources
 - **Custom types**: Reusable type definitions for complex schemas
 - **Additional printer columns**: Custom columns for `kubectl get` output
+- **Selectable fields**: Spec fields marked `selectable=true` that `kubectl` can filter with `--field-selector`
 - **Short names and categories**: Optional kubectl aliases and grouping for the generated API
 
 ## Basic Structure
@@ -233,6 +234,7 @@ Common validation markers:
 - `enum="val1,val2"` - Allowed values
 - `pattern="regex"` - String pattern validation
 - `description="..."` - Field documentation
+- `selectable=true` - Allow `--field-selector` queries against this scalar field
 
 See [SimpleSchema](../../../api/specifications/simple-schema.md) for complete syntax reference.
 
@@ -587,6 +589,24 @@ $ kubectl get applications
 NAME     REPLICAS   AVAILABLE   AGE
 my-app   5          5           10m
 ```
+
+## Field Selectors
+
+Mark a spec field with `selectable=true` to copy it into the generated CRD's `selectableFields`. Clients can then filter instances on the API server instead of listing everything and filtering locally:
+
+```kro
+schema:
+  spec:
+    environment: string | default="dev" selectable=true
+    region: string | required=true selectable=true
+    replicas: integer | default=1
+```
+
+```bash
+kubectl get applications --field-selector spec.environment=prod
+```
+
+Only string, integer, and boolean fields can be marked, including enums of those types. Objects, numbers, arrays, and fields nested inside an array or a map are rejected, and a CRD version allows at most 8 selectable fields. Status fields are inferred from CEL expressions and cannot take the marker. See the [SimpleSchema specification](../../../api/specifications/simple-schema.md#selectable-fields) for the marker rules.
 
 ## Complete Example
 

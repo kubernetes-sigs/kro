@@ -239,6 +239,20 @@ author's `forEach` define what a replica is — a worker pod in one RGD, an
 entire tenant stack (namespace + quota + NodePool) in another — rather than
 baking a single interpretation into kro.
 
+A built-in `replicas` field would also be strictly *less* capable than the
+generic approach, not more. Everything a dedicated field would provide is
+already available, including day-one provisioning: because the replica count is
+an ordinary spec field, an author starts at any number simply by setting it —
+`spec.count: 2` on first apply creates two compositions immediately, with no
+`kubectl scale` step and no special "fleet" object. The same field is then the
+one `kubectl scale`, an HPA, or KEDA writes, so the initial value and the
+scaled value are one and the same. On top of that, the generic field can be
+named for the domain (`count`, `tenants`, `shards`, `regions`), can carry
+author-chosen `minimum`/`maximum`/`default`, and can expand through any
+`forEach` shape (a single kind, several kinds, or a multi-axis cartesian
+product). A hardcoded `replicas` field could offer none of those while adding a
+second, redundant way to express multiplicity.
+
 **Auto-injecting the status replica field and selector.** kro could synthesize
 the status field if the author omits it. Rejected to keep status honest and
 observed: the replica count an autoscaler reads should be a value the author

@@ -103,14 +103,14 @@ The second case is the architecture this proposal targets:
 
 ```mermaid
 flowchart LR
-  AS["kubectl scale / HPA / KEDA"] -->|writes .spec.count via /scale| TP["TenantPool instance<br/>(generated CRD, scale subresource)"]
-  TP -->|forEach i in range(count)| T0["Tenant acme-0"]
+  AS["kubectl scale, HPA, or KEDA"] -->|"writes .spec.count via scale endpoint"| TP["TenantPool instance<br/>(generated CRD with scale subresource)"]
+  TP -->|"forEach i in range(count)"| T0["Tenant acme-0"]
   TP --> T1["Tenant acme-1"]
   TP --> Tn["Tenant acme-N"]
   T0 --> NS0["Namespace"]
   T0 --> RQ0["ResourceQuota"]
   T0 --> NP0["NodePool (Karpenter)"]
-  TP -.->|.status.replicas = size(tenants)| AS
+  TP -.->|"status.replicas = size(tenants)"| AS
 ```
 
 Because the Scale API is standard, satisfying it once unlocks the whole

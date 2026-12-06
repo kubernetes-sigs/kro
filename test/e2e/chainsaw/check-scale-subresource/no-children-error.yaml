@@ -1,0 +1,4 @@
+apiVersion: kro.run/v1alpha1
+kind: CheckScaleChild
+metadata:
+  name: fleet-0

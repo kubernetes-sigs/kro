@@ -1,0 +1,11 @@
+apiVersion: kro.run/v1alpha1
+kind: CheckScaleFleet
+metadata:
+  name: fleet
+status:
+  replicas: 5
+---
+apiVersion: kro.run/v1alpha1
+kind: CheckScaleChild
+metadata:
+  name: fleet-4

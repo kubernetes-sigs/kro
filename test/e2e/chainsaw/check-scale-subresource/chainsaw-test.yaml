@@ -1,0 +1,77 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: check-scale-subresource
+spec:
+  description: |
+    Verifies the opt-in scale subresource (KREP-007). The generated CheckScaleFleet
+    CRD must expose a scale subresource pointing at .spec.count / .status.replicas.
+    Scaling the fleet instance via the /scale endpoint (kubectl scale) must create
+    or tear down whole child CheckScaleChild compositions, and .status.replicas must
+    track the count.
+  steps:
+  - name: install-rgds
+    try:
+    - apply:
+        file: cluster-role.yaml
+      description: Apply aggregated controller RBAC for the fleet and child kinds
+    - apply:
+        file: rgd.yaml
+      description: Apply the child and fleet RGDs
+    - assert:
+        file: rgd-assert.yaml
+      description: Both RGDs become Active
+    - assert:
+        file: crd-scale-assert.yaml
+      description: The generated fleet CRD carries the scale subresource
+    catch:
+    - description: kro controller pod logs collector
+      podLogs:
+        selector: app.kubernetes.io/instance=kro
+        namespace: kro-system
+    finally:
+    - description: sleep operation
+      sleep:
+        duration: 5s
+  - name: create-fleet
+    try:
+    - apply:
+        file: instance.yaml
+      description: Create the fleet instance with count=2
+    - assert:
+        file: instance-count2-assert.yaml
+      description: Two child compositions exist and status.replicas is 2
+    catch:
+    - description: kro controller pod logs collector
+      podLogs:
+        selector: app.kubernetes.io/instance=kro
+        namespace: kro-system
+  - name: scale-up
+    try:
+    - script:
+        content: kubectl -n $NAMESPACE scale checkscalefleet/fleet --replicas=5
+      description: Scale the fleet to 5 through the /scale subresource
+    - assert:
+        file: scaleup-assert.yaml
+      description: Five child compositions exist and status.replicas is 5
+    catch:
+    - description: kro controller pod logs collector
+      podLogs:
+        selector: app.kubernetes.io/instance=kro
+        namespace: kro-system
+  - name: scale-to-zero
+    try:
+    - script:
+        content: kubectl -n $NAMESPACE scale checkscalefleet/fleet --replicas=0
+      description: Scale the fleet to zero through the /scale subresource
+    - assert:
+        file: scalezero-assert.yaml
+      description: status.replicas is 0
+    - error:
+        file: no-children-error.yaml
+      description: No child compositions remain
+    catch:
+    - description: kro controller pod logs collector
+      podLogs:
+        selector: app.kubernetes.io/instance=kro
+        namespace: kro-system

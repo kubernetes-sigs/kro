@@ -1,0 +1,49 @@
+apiVersion: kro.run/v1alpha1
+kind: ResourceGraphDefinition
+metadata:
+  name: check-scale-child
+spec:
+  schema:
+    apiVersion: v1alpha1
+    kind: CheckScaleChild
+    spec:
+      value: string | default="hello"
+    status:
+      ready: ${configmap.metadata.name != ""}
+  resources:
+    - id: configmap
+      template:
+        apiVersion: v1
+        kind: ConfigMap
+        metadata:
+          name: ${schema.metadata.name}
+        data:
+          value: ${schema.spec.value}
+---
+apiVersion: kro.run/v1alpha1
+kind: ResourceGraphDefinition
+metadata:
+  name: check-scale-fleet
+spec:
+  schema:
+    apiVersion: v1alpha1
+    kind: CheckScaleFleet
+    spec:
+      value: string | default="hello"
+      count: integer | default=1 minimum=0 maximum=20
+    status:
+      replicas: ${size(children)}
+    scale:
+      specReplicasPath: .spec.count
+      statusReplicasPath: .status.replicas
+  resources:
+    - id: children
+      forEach:
+        - i: ${lists.range(schema.spec.count)}
+      template:
+        apiVersion: kro.run/v1alpha1
+        kind: CheckScaleChild
+        metadata:
+          name: ${schema.metadata.name + '-' + string(i)}
+        spec:
+          value: ${schema.spec.value}

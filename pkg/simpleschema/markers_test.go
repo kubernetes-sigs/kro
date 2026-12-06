@@ -511,6 +511,48 @@ func TestApplyMarkers(t *testing.T) {
 				},
 			},
 		},
+		{
+			name:       "selectable=true leaves the schema unchanged",
+			schemaType: "string",
+			markers:    "selectable=true",
+			want:       &extv1.JSONSchemaProps{Type: "string"},
+		},
+		{
+			name:       "selectable=false leaves the schema unchanged",
+			schemaType: "integer",
+			markers:    "selectable=false",
+			want:       &extv1.JSONSchemaProps{Type: "integer"},
+		},
+		{
+			name:       "selectable on boolean",
+			schemaType: "boolean",
+			markers:    "selectable=true",
+			want:       &extv1.JSONSchemaProps{Type: "boolean"},
+		},
+		{
+			name:       "invalid selectable value",
+			schemaType: "string",
+			markers:    "selectable=maybe",
+			wantErr:    true,
+		},
+		{
+			name:       "selectable on array",
+			schemaType: "array",
+			markers:    "selectable=true",
+			wantErr:    true,
+		},
+		{
+			name:       "selectable on object",
+			schemaType: "object",
+			markers:    "selectable=true",
+			wantErr:    true,
+		},
+		{
+			name:       "selectable on number",
+			schemaType: "number",
+			markers:    "selectable=true",
+			wantErr:    true,
+		},
 	}
 
 	for _, tt := range tests {
@@ -647,6 +689,13 @@ func TestParseMarkers(t *testing.T) {
 				{MarkerType: MarkerTypeRequired, Key: "required", Value: "true"},
 				{MarkerType: MarkerTypeDefault, Key: "default", Value: "5"},
 				{MarkerType: MarkerTypeDescription, Key: "description", Value: "This is a description"},
+			},
+		},
+		{
+			name:  "selectable marker",
+			input: "selectable=true",
+			want: []*Marker{
+				{MarkerType: MarkerTypeSelectable, Key: "selectable", Value: "true"},
 			},
 		},
 		{

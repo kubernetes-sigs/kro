@@ -204,7 +204,7 @@ func synthesizeInstanceCRD(rgd *v1alpha1.ResourceGraphDefinition) (*extv1.Custom
 	if rgd.Spec.Schema == nil {
 		return nil, nil, "", fmt.Errorf("resourcegraphdefinition %q: schema is required", rgd.Name)
 	}
-	instanceSpecSchema, err := buildInstanceSpecSchema(rgd.Spec.Schema)
+	instanceSpecSchema, selectable, err := buildInstanceSpecSchema(rgd.Spec.Schema)
 	if err != nil {
 		return nil, nil, "", err
 	}
@@ -221,6 +221,7 @@ func synthesizeInstanceCRD(rgd *v1alpha1.ResourceGraphDefinition) (*extv1.Custom
 		false,                   // don't add default fields yet
 		crdScope,
 		rgd.Spec.Schema,
+		selectable,
 	)
 	if err != nil {
 		return nil, nil, "", fmt.Errorf("failed to synthesize instance CRD: %w", err)
@@ -804,19 +805,20 @@ func buildInstanceNode(
 // SimpleSchema → OpenAPI conversion without depending on unexported builder
 // internals.
 func BuildInstanceSpecSchema(rgSchema *v1alpha1.Schema) (*extv1.JSONSchemaProps, error) {
-	return buildInstanceSpecSchema(rgSchema)
+	schema, _, err := buildInstanceSpecSchema(rgSchema)
+	return schema, err
 }
 
 // buildInstanceSpecSchema builds the instance spec schema that will be
 // used to generate the CRD for the instance resource. The instance spec
 // schema is expected to be defined using the "SimpleSchema" format.
-func buildInstanceSpecSchema(rgSchema *v1alpha1.Schema) (*extv1.JSONSchemaProps, error) {
+func buildInstanceSpecSchema(rgSchema *v1alpha1.Schema) (*extv1.JSONSchemaProps, []string, error) {
 	// We need to unmarshal the instance schema to a map[string]interface{} to
 	// make it easier to work with.
 	instanceSpec := map[string]any{}
 	err := yaml.UnmarshalStrict(rgSchema.Spec.Raw, &instanceSpec)
 	if err != nil {
-		return nil, fmt.Errorf("failed to unmarshal spec schema: %w", err)
+		return nil, nil, fmt.Errorf("failed to unmarshal spec schema: %w", err)
 	}
 
 	// Also the custom types must be unmarshalled to a map[string]interface{} to
@@ -824,16 +826,16 @@ func buildInstanceSpecSchema(rgSchema *v1alpha1.Schema) (*extv1.JSONSchemaProps,
 	customTypes := map[string]any{}
 	err = yaml.UnmarshalStrict(rgSchema.Types.Raw, &customTypes)
 	if err != nil {
-		return nil, fmt.Errorf("failed to unmarshal predefined types: %w", err)
+		return nil, nil, fmt.Errorf("failed to unmarshal predefined types: %w", err)
 	}
 
 	// The instance resource has a schema defined using the "SimpleSchema" format.
-	instanceSchema, err := simpleschema.ToOpenAPISpec(instanceSpec, customTypes)
+	instanceSchema, selectable, err := simpleschema.BuildOpenAPISchema(instanceSpec, customTypes)
 	if err != nil {
-		return nil, fmt.Errorf("failed to build OpenAPI schema for instance: %v", err)
+		return nil, nil, fmt.Errorf("failed to build OpenAPI schema for instance: %v", err)
 	}
 
-	return instanceSchema, nil
+	return instanceSchema, selectable, nil
 }
 
 // buildStatusSchema builds the status schema for the instance resource.

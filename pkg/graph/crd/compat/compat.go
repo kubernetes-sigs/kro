@@ -79,5 +79,12 @@ func CompareVersions(oldVersions, newVersions []v1.CustomResourceDefinitionVersi
 		report.AddNonBreakingChange("version.additionalPrinterColumns", AdditionalPrinterColumnsChanged, "", "")
 	}
 
+	// Selectable fields live next to printer columns on the CRD version.
+	// A change is non-breaking: existing objects stay valid, and the CRD
+	// still needs to be patched so field selectors follow the schema.
+	if !equality.Semantic.DeepEqual(oldVersion.SelectableFields, newVersion.SelectableFields) {
+		report.AddNonBreakingChange("version.selectableFields", SelectableFieldsChanged, "", "")
+	}
+
 	return report, nil
 }

@@ -29,10 +29,22 @@ import (
 // The second input customTypes is a map[string]interface{} where the key is
 // the type name and the value its specification. These custom types will be
 // available as predefined types in the transformer.
+//
+// Selectable-field JSONPaths are discarded. Use BuildOpenAPISchema when the
+// caller also needs them.
 func ToOpenAPISpec(obj map[string]any, customTypes map[string]any) (*extv1.JSONSchemaProps, error) {
+	schema, _, err := BuildOpenAPISchema(obj, customTypes)
+	return schema, err
+}
+
+// BuildOpenAPISchema converts a SimpleSchema object to an OpenAPI schema and
+// returns the JSONPaths of fields marked selectable=true. Paths are relative
+// to the returned schema, start with ".", and are sorted. The slice is nil
+// when no field is selectable.
+func BuildOpenAPISchema(obj map[string]any, customTypes map[string]any) (*extv1.JSONSchemaProps, []string, error) {
 	t, err := newTransformer(customTypes)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	return t.buildSchema(obj)
 }

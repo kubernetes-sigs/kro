@@ -4358,11 +4358,25 @@ func TestBuildInstanceSpecSchema(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := buildInstanceSpecSchema(tt.schema)
+			_, _, err := buildInstanceSpecSchema(tt.schema)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tt.wantErr)
 		})
 	}
+}
+
+func TestBuildInstanceSpecSchemaSelectablePaths(t *testing.T) {
+	schema := &krov1alpha1.Schema{
+		Spec:  rawExt("environment: string | selectable=true\nregion: Region\nreplicas: integer | default=1\n"),
+		Types: rawExt("Region: string | enum=\"us,eu\" selectable=true\n"),
+	}
+
+	got, paths, err := buildInstanceSpecSchema(schema)
+	require.NoError(t, err)
+	assert.Equal(t, "string", got.Properties["environment"].Type)
+	assert.Equal(t, "string", got.Properties["region"].Type)
+	require.NotEmpty(t, got.Properties["region"].Enum)
+	assert.Equal(t, []string{".environment", ".region"}, paths)
 }
 
 func TestBuildStatusSchema(t *testing.T) {

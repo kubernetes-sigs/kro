@@ -276,6 +276,57 @@ func TestCompareVersions(t *testing.T) {
 			expectBreaking:   false,
 			nonBreakingCount: 1,
 		},
+		{
+			name: "non-breaking change - selectable fields changed",
+			oldVersions: []v1.CustomResourceDefinitionVersion{
+				{
+					Name: "v1",
+					Schema: &v1.CustomResourceValidation{
+						OpenAPIV3Schema: &v1.JSONSchemaProps{Type: "object"},
+					},
+					SelectableFields: []v1.SelectableField{{JSONPath: ".spec.environment"}},
+				},
+			},
+			newVersions: []v1.CustomResourceDefinitionVersion{
+				{
+					Name: "v1",
+					Schema: &v1.CustomResourceValidation{
+						OpenAPIV3Schema: &v1.JSONSchemaProps{Type: "object"},
+					},
+					SelectableFields: []v1.SelectableField{
+						{JSONPath: ".spec.environment"},
+						{JSONPath: ".spec.region"},
+					},
+				},
+			},
+			expectError:      false,
+			expectBreaking:   false,
+			nonBreakingCount: 1,
+		},
+		{
+			name: "no change - identical selectable fields",
+			oldVersions: []v1.CustomResourceDefinitionVersion{
+				{
+					Name: "v1",
+					Schema: &v1.CustomResourceValidation{
+						OpenAPIV3Schema: &v1.JSONSchemaProps{Type: "object"},
+					},
+					SelectableFields: []v1.SelectableField{{JSONPath: ".spec.environment"}},
+				},
+			},
+			newVersions: []v1.CustomResourceDefinitionVersion{
+				{
+					Name: "v1",
+					Schema: &v1.CustomResourceValidation{
+						OpenAPIV3Schema: &v1.JSONSchemaProps{Type: "object"},
+					},
+					SelectableFields: []v1.SelectableField{{JSONPath: ".spec.environment"}},
+				},
+			},
+			expectError:      false,
+			expectBreaking:   false,
+			nonBreakingCount: 0,
+		},
 	}
 
 	for _, tt := range tests {
@@ -307,6 +358,13 @@ func TestCompareVersions(t *testing.T) {
 			if tt.nonBreakingCount > 0 {
 				assert.Equal(t, tt.nonBreakingCount, len(result.NonBreakingChanges),
 					"Unexpected number of non-breaking changes")
+			}
+			if tt.name == "no change - identical selectable fields" {
+				assert.Empty(t, result.NonBreakingChanges)
+			}
+			if tt.name == "non-breaking change - selectable fields changed" {
+				require.NotEmpty(t, result.NonBreakingChanges)
+				assert.Equal(t, SelectableFieldsChanged, result.NonBreakingChanges[0].ChangeType)
 			}
 		})
 	}

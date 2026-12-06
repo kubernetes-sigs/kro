@@ -35,11 +35,11 @@ The angle that makes this powerful is treating **the kro composition as the
 unit of tenancy and isolation**, not just the unit of deployment. When an RGD
 bundles a `Namespace`, a `ResourceQuota`, and a dedicated Karpenter `NodePool`,
 a single instance of that composition *is* a tenant — an isolated,
-quota-bounded, dedicated-capacity slice of a cluster with a hard boundary and a
-one-command lifecycle. A scale subresource then turns "how many tenants do we
-run" into a first-class, autoscalable number: the composition is the replica,
-and the replica is a fully isolated tenant. That is the capability this
-proposal unlocks, and it is the primary use case below.
+quota-bounded, dedicated-capacity slice of a cluster with a tenancy boundary
+and a one-command lifecycle. A scale subresource then turns "how many tenants
+do we run" into a first-class, autoscalable number: the composition is the
+replica, and the replica is a fully isolated tenant. That is the capability
+this proposal unlocks, and it is the primary use case below.
 
 The proposal keeps kro's role focused and consistent with its existing
 primitives. kro exposes a generic, Kubernetes-native scale endpoint and lets
@@ -95,13 +95,21 @@ Two concrete use cases motivate the design:
    platform (the primary motivation).** A platform team treats the kro
    composition as the unit of tenancy: a `Tenant` RGD whose members are a
    `Namespace`, a `ResourceQuota`, and a dedicated Karpenter `NodePool`. One
-   `Tenant` instance is therefore a complete isolation boundary — its own
-   namespace for API-object and RBAC isolation, its own quota for resource
-   isolation, and its own node pool for compute isolation — provisioned as a
-   unit and torn down as a unit (in practice a single `kubectl delete tenant …`
-   removes the namespaces, the cluster-scoped NodePools, and drains the tenant
-   nodes in under a minute). Today the number of tenants is changed only by
-   hand-applying or deleting `Tenant` instances. With a scale subresource on a
+   `Tenant` instance is therefore a tenancy boundary — its own namespace for
+   API-object and RBAC isolation, its own quota for resource isolation, and its
+   own node pool for soft compute isolation — provisioned as a unit and torn
+   down as a unit (in practice a single `kubectl delete tenant …` removes the
+   namespaces, the cluster-scoped NodePools, and drains the tenant nodes in
+   under a minute, a figure measured end to end). The namespace and quota are
+   hard boundaries; dedicated-node compute isolation holds against the
+   scheduler but is not a hard boundary against a hostile tenant on its own — a
+   pod that omits the node affinity or tolerates another tenant's taint can
+   escape to shared or neighbouring nodes — so a production deployment pairs the
+   composition with a `ValidatingAdmissionPolicy` that pins workloads to their
+   tenant's nodes. That hardening is orthogonal to this proposal; the point here
+   is that the whole tenancy unit, whatever its exact isolation posture, scales
+   as one object. Today the number of tenants is changed only by hand-applying
+   or deleting `Tenant` instances. With a scale subresource on a
    `TenantPool` RGD whose single `forEach` member is a `Tenant` instance, the
    fleet's `.spec.count` becomes the number of live, isolated tenants:
    `kubectl scale tenantpool/acme --replicas=12` provisions twelve complete

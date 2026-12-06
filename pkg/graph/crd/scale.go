@@ -21,63 +21,62 @@ import (
 	extv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 )
 
-// ValidateScaleField walks a dot-path (e.g. ".spec.count") through the given CRD
-// schema's Properties and returns an error if the leaf field does not exist or its
-// OpenAPI type is not wantType. Path SYNTAX is enforced upstream by the kubebuilder
-// marker and the apiserver; this only checks schema facts kro uniquely knows.
+// resolveScaleLeaf walks a dot-path (e.g. ".spec.count") through the given CRD
+// schema's Properties and returns the leaf field's schema. ok is false if the
+// path cannot be resolved (missing segment or nil Properties along the way).
+// Path SYNTAX is enforced upstream by the kubebuilder marker and the apiserver;
+// this only resolves schema facts kro uniquely knows.
+func resolveScaleLeaf(schema *extv1.JSONSchemaProps, dotPath string) (leaf extv1.JSONSchemaProps, ok bool) {
+	if schema == nil {
+		return extv1.JSONSchemaProps{}, false
+	}
+	segments := strings.Split(strings.TrimPrefix(dotPath, "."), ".")
+	cur := schema
+	for i, seg := range segments {
+		if cur.Properties == nil {
+			return extv1.JSONSchemaProps{}, false
+		}
+		next, found := cur.Properties[seg]
+		if !found {
+			return extv1.JSONSchemaProps{}, false
+		}
+		if i == len(segments)-1 {
+			return next, true
+		}
+		copied := next
+		cur = &copied
+	}
+	return extv1.JSONSchemaProps{}, false
+}
+
+// ValidateScaleField returns an error if the leaf field at dotPath does not exist
+// or its OpenAPI type is not wantType.
 func ValidateScaleField(schema *extv1.JSONSchemaProps, dotPath, wantType string) error {
 	if schema == nil {
 		return fmt.Errorf("scale path %q: schema is nil", dotPath)
 	}
-	segments := strings.Split(strings.TrimPrefix(dotPath, "."), ".")
-	cur := schema
-	for i, seg := range segments {
-		if cur.Properties == nil {
-			return fmt.Errorf("scale path %q: field %q not found", dotPath, seg)
-		}
-		next, ok := cur.Properties[seg]
-		if !ok {
-			return fmt.Errorf("scale path %q: field %q not found", dotPath, seg)
-		}
-		if i == len(segments)-1 {
-			if next.Type != wantType {
-				return fmt.Errorf("scale path %q: field %q must be type %q, got %q", dotPath, seg, wantType, next.Type)
-			}
-			return nil
-		}
-		copied := next
-		cur = &copied
+	leaf, ok := resolveScaleLeaf(schema, dotPath)
+	if !ok {
+		return fmt.Errorf("scale path %q: field not found", dotPath)
 	}
-	return fmt.Errorf("scale path %q: empty path", dotPath)
+	if leaf.Type != wantType {
+		return fmt.Errorf("scale path %q: field must be type %q, got %q", dotPath, wantType, leaf.Type)
+	}
+	return nil
 }
 
-// ScaleFieldIsImmutable reports whether the field at dotPath in schema carries
-// an immutability validation rule (self == oldSelf), which makes the scale
+// ScaleFieldIsImmutable reports whether the field at dotPath carries an
+// immutability validation rule (self == oldSelf), which makes the scale
 // subresource unusable because /scale writes to that field would be rejected.
 func ScaleFieldIsImmutable(schema *extv1.JSONSchemaProps, dotPath string) bool {
-	if schema == nil {
+	leaf, ok := resolveScaleLeaf(schema, dotPath)
+	if !ok {
 		return false
 	}
-	segments := strings.Split(strings.TrimPrefix(dotPath, "."), ".")
-	cur := schema
-	for i, seg := range segments {
-		if cur.Properties == nil {
-			return false
+	for _, rule := range leaf.XValidations {
+		if rule.Rule == "self == oldSelf" {
+			return true
 		}
-		next, ok := cur.Properties[seg]
-		if !ok {
-			return false
-		}
-		if i == len(segments)-1 {
-			for _, rule := range next.XValidations {
-				if rule.Rule == "self == oldSelf" {
-					return true
-				}
-			}
-			return false
-		}
-		copied := next
-		cur = &copied
 	}
 	return false
 }

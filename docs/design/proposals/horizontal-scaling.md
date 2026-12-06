@@ -18,7 +18,7 @@ schema:
   spec:
     count: integer | default=1 minimum=0 maximum=50
   status:
-    replicas: ${size(apps)}
+    replicas: ${size(tenants)}
   scale:
     specReplicasPath: .spec.count
     statusReplicasPath: .status.replicas
@@ -31,13 +31,19 @@ or a KEDA `ScaledObject` can read and write the replica count. The canonical
 pattern feeds the scaled spec field into a `forEach`, so scaling a single
 instance fans it out into N whole compositions.
 
-The proposal is deliberately narrow. kro does **not** introduce a new "fleet"
-or "replicas" concept and does **not** decide what a replica *means* for an
-arbitrary composition. It exposes a generic, Kubernetes-native scale endpoint
-and lets the RGD author connect the replica count to composition multiplicity
-with the mechanisms that already exist (`forEach`, CEL status projection). The
-entire feature is declarative CRD configuration plus admission-time validation;
-it adds no new reconcile-path or `/scale`-serving code.
+The proposal keeps kro's role focused and consistent with its existing
+primitives. kro exposes a generic, Kubernetes-native scale endpoint and lets
+the RGD author connect the replica count to composition multiplicity with the
+mechanisms that already exist (`forEach` for fan-out, CEL for status
+projection) — the same division of responsibility kro already uses everywhere
+else, where the author declares intent and kro orchestrates it. kro does not
+add a separate "fleet" or "replicas" type, because that would duplicate
+`forEach` and force kro to pick one fixed meaning of "a replica" for every
+composition; instead the meaning is whatever the author's `forEach` expands,
+which — as the multi-tenant example below shows — is often a whole tenant
+stack, not a pod. The entire feature is declarative CRD configuration plus
+admission-time validation; it adds no new reconcile-path or `/scale`-serving
+code.
 
 ## Motivation
 
@@ -49,16 +55,16 @@ field and expand it with `forEach`:
 
 ```yaml
 resources:
-  - id: apps
+  - id: tenants
     forEach:
       - i: ${lists.range(schema.spec.count)}
     template:
       apiVersion: kro.run/v1alpha1
-      kind: WebApp
+      kind: Tenant              # a whole tenant stack: Namespace + ResourceQuota + NodePool
       metadata:
         name: ${schema.metadata.name + '-' + string(i)}
       spec:
-        image: ${schema.spec.image}
+        plan: ${schema.spec.plan}
 ```
 
 What is missing is a Kubernetes-native way for *external* systems to drive that
@@ -75,13 +81,37 @@ Two concrete use cases motivate the design:
    HPA raises the count based on CPU, and kro's `forEach` creates or removes the
    workers.
 
-2. **Scaling the number of whole compositions (the primary motivation).** An
-   RGD's single `forEach` resource is itself a kro instance (or a full set of
-   resources). Scaling the parent instance from 2 to 5 creates three additional
-   *complete* compositions — each with its own Deployment, Service, ConfigMap,
-   database, etc. — and scaling to 0 tears them all down. This "fleet of
-   compositions" pattern is only reachable today by hand-editing spec, and is
-   exactly what an autoscaler should own.
+2. **Scaling the number of whole compositions — a multi-tenant platform (the
+   primary motivation).** A platform team models a tenant as a kro composition:
+   a `Tenant` RGD whose members are a `Namespace`, a `ResourceQuota`, and a
+   Karpenter `NodePool`, so that creating one `Tenant` instance provisions an
+   isolated, quota-bounded, dedicated-capacity slice of an EKS cluster, and
+   deleting it tears the whole slice down (in practice a single
+   `kubectl delete tenant …` removes both namespaces, both cluster-scoped
+   NodePools, and drains the tenant nodes in under a minute). Today the number
+   of tenants is changed only by hand-applying or deleting `Tenant` instances.
+   With a scale subresource on a `TenantPool` RGD whose single `forEach` member
+   is a `Tenant` instance, the fleet's `.spec.count` becomes the number of
+   live tenants: `kubectl scale tenantpool/acme --replicas=12` provisions
+   twelve complete tenant stacks, scaling down reclaims whole tenants, and
+   scaling to zero drains the pool. Each replica is an entire isolated tenant —
+   namespace, quota, and nodes — not a pod. This is exactly the quantity a
+   capacity or billing controller should own, and it is only reachable today by
+   scripting `kubectl apply`/`delete`.
+
+The second case is the architecture this proposal targets:
+
+```mermaid
+flowchart LR
+  AS["kubectl scale / HPA / KEDA"] -->|writes .spec.count via /scale| TP["TenantPool instance<br/>(generated CRD, scale subresource)"]
+  TP -->|forEach i in range(count)| T0["Tenant acme-0"]
+  TP --> T1["Tenant acme-1"]
+  TP --> Tn["Tenant acme-N"]
+  T0 --> NS0["Namespace"]
+  T0 --> RQ0["ResourceQuota"]
+  T0 --> NP0["NodePool (Karpenter)"]
+  TP -.->|.status.replicas = size(tenants)| AS
+```
 
 Because the Scale API is standard, satisfying it once unlocks the whole
 ecosystem: `kubectl scale`, CPU/memory HPA (via the optional label selector),
@@ -104,7 +134,7 @@ optional `labelSelectorPath`. kro therefore needs only to:
 
 Everything else is already in place. kro already writes an instance's status
 via `UpdateStatus`, so an author-defined integer status field (projected with
-CEL, e.g. `replicas: ${size(apps)}`) is persisted and readable through
+CEL, e.g. `replicas: ${size(tenants)}`) is persisted and readable through
 `/scale`. kro already reconciles external edits to an instance's spec, so an
 autoscaler writing `.spec.count` through `/scale` is handled by the same path
 as a user `kubectl edit`, and `forEach` re-expands on the next reconcile.
@@ -174,11 +204,11 @@ already handled.
 
 The status replica field is author-maintained via CEL and is the number the
 autoscaler trusts. The canonical projection for the fleet pattern is
-`replicas: ${size(apps)}`, where `apps` is the id of the `forEach` resource, so
-`.status.replicas` reflects the observed number of compositions. kro validates
-the field's existence and type but does not police the truthfulness of the
-expression — that is the author's contract, consistent with how all kro status
-fields work.
+`replicas: ${size(tenants)}`, where `tenants` is the id of the `forEach`
+resource, so `.status.replicas` reflects the observed number of compositions.
+kro validates the field's existence and type but does not police the
+truthfulness of the expression — that is the author's contract, consistent with
+how all kro status fields work.
 
 ## Other solutions considered
 
@@ -190,10 +220,12 @@ condition. Rejected in favor of schema-fact validation (while deliberately
 
 **A first-class `replicas`/fleet construct that auto-fans-out.** kro could own
 a dedicated scaling concept that automatically multiplies an instance's whole
-resource set. This was rejected as overreach: it invents semantics kro cannot
-define generically (what does "replicas" mean for an arbitrary composition?),
-and it duplicates `forEach`, which already expresses multiplicity. Keeping the
-subresource generic lets authors decide what scales and how.
+resource set. This was rejected as overreach: it duplicates `forEach`, which
+already expresses multiplicity, and it would force kro to fix one meaning of "a
+replica" for every composition. Keeping the subresource generic lets the
+author's `forEach` define what a replica is — a worker pod in one RGD, an
+entire tenant stack (namespace + quota + NodePool) in another — rather than
+baking a single interpretation into kro.
 
 **Auto-injecting the status replica field and selector.** kro could synthesize
 the status field if the author omits it. Rejected to keep status honest and

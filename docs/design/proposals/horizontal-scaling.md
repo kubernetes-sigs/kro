@@ -31,6 +31,16 @@ or a KEDA `ScaledObject` can read and write the replica count. The canonical
 pattern feeds the scaled spec field into a `forEach`, so scaling a single
 instance fans it out into N whole compositions.
 
+The angle that makes this powerful is treating **the kro composition as the
+unit of tenancy and isolation**, not just the unit of deployment. When an RGD
+bundles a `Namespace`, a `ResourceQuota`, and a dedicated Karpenter `NodePool`,
+a single instance of that composition *is* a tenant — an isolated,
+quota-bounded, dedicated-capacity slice of a cluster with a hard boundary and a
+one-command lifecycle. A scale subresource then turns "how many tenants do we
+run" into a first-class, autoscalable number: the composition is the replica,
+and the replica is a fully isolated tenant. That is the capability this
+proposal unlocks, and it is the primary use case below.
+
 The proposal keeps kro's role focused and consistent with its existing
 primitives. kro exposes a generic, Kubernetes-native scale endpoint and lets
 the RGD author connect the replica count to composition multiplicity with the
@@ -81,23 +91,25 @@ Two concrete use cases motivate the design:
    HPA raises the count based on CPU, and kro's `forEach` creates or removes the
    workers.
 
-2. **Scaling the number of whole compositions — a multi-tenant platform (the
-   primary motivation).** A platform team models a tenant as a kro composition:
-   a `Tenant` RGD whose members are a `Namespace`, a `ResourceQuota`, and a
-   Karpenter `NodePool`, so that creating one `Tenant` instance provisions an
-   isolated, quota-bounded, dedicated-capacity slice of an EKS cluster, and
-   deleting it tears the whole slice down (in practice a single
-   `kubectl delete tenant …` removes both namespaces, both cluster-scoped
-   NodePools, and drains the tenant nodes in under a minute). Today the number
-   of tenants is changed only by hand-applying or deleting `Tenant` instances.
-   With a scale subresource on a `TenantPool` RGD whose single `forEach` member
-   is a `Tenant` instance, the fleet's `.spec.count` becomes the number of
-   live tenants: `kubectl scale tenantpool/acme --replicas=12` provisions
-   twelve complete tenant stacks, scaling down reclaims whole tenants, and
-   scaling to zero drains the pool. Each replica is an entire isolated tenant —
-   namespace, quota, and nodes — not a pod. This is exactly the quantity a
-   capacity or billing controller should own, and it is only reachable today by
-   scripting `kubectl apply`/`delete`.
+2. **Scaling the number of whole, isolated tenants — the kro-as-unit-of-tenancy
+   platform (the primary motivation).** A platform team treats the kro
+   composition as the unit of tenancy: a `Tenant` RGD whose members are a
+   `Namespace`, a `ResourceQuota`, and a dedicated Karpenter `NodePool`. One
+   `Tenant` instance is therefore a complete isolation boundary — its own
+   namespace for API-object and RBAC isolation, its own quota for resource
+   isolation, and its own node pool for compute isolation — provisioned as a
+   unit and torn down as a unit (in practice a single `kubectl delete tenant …`
+   removes the namespaces, the cluster-scoped NodePools, and drains the tenant
+   nodes in under a minute). Today the number of tenants is changed only by
+   hand-applying or deleting `Tenant` instances. With a scale subresource on a
+   `TenantPool` RGD whose single `forEach` member is a `Tenant` instance, the
+   fleet's `.spec.count` becomes the number of live, isolated tenants:
+   `kubectl scale tenantpool/acme --replicas=12` provisions twelve complete
+   tenant stacks, scaling down reclaims whole tenants, and scaling to zero
+   drains the pool. Each replica is an entire isolated tenant — namespace,
+   quota, and nodes — not a pod. This is exactly the quantity a capacity or
+   billing controller should own, and it is only reachable today by scripting
+   `kubectl apply`/`delete`.
 
 The second case is the architecture this proposal targets:
 

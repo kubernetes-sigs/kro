@@ -392,7 +392,6 @@ spec:
                 required:
                 - apiVersion
                 - kind
-                - scope
                 type: object
             required:
             - schema

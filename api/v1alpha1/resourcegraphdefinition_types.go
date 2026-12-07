@@ -107,7 +107,7 @@ type Schema struct {
 	// Scope determines whether the generated instance CRD is Namespaced or Cluster scoped.
 	// Defaults to Namespaced to preserve existing behaviour. This field is immutable after creation.
 	//
-	// +kubebuilder:validation:Required
+	// +optional
 	// +kubebuilder:default="Namespaced"
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="scope is immutable"
 	Scope ResourceScope `json:"scope,omitempty"`

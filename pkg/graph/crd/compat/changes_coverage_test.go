@@ -172,6 +172,8 @@ func TestChangeDescriptions(t *testing.T) {
 			[]string{"Default value was changed", "1", "2"}},
 		{"selectable fields changed", Change{Path: "version.selectableFields", ChangeType: SelectableFieldsChanged},
 			[]string{"Selectable fields", "changed"}},
+		{"selectable field removed", Change{Path: "version.selectableFields", ChangeType: SelectableFieldRemoved, OldValue: ".spec.region"},
+			[]string{"Selectable field", ".spec.region", "removed"}},
 
 		{"minimum added", Change{ChangeType: MinimumAdded, NewValue: "1"}, []string{"Minimum constraint", "added"}},
 		{"minimum removed", Change{ChangeType: MinimumRemoved, OldValue: "1"}, []string{"Minimum constraint", "removed"}},

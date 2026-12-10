@@ -215,10 +215,10 @@ var _ = Describe("CRD selectable fields", func() {
 		expectRGDInactiveWithError(ctx, rgd, "cannot be nested under an array")
 	})
 
-	It("rejects more than 8 selectable fields", func(ctx SpecContext) {
+	It("rejects more than 6 selectable fields", func(ctx SpecContext) {
 		kind := "Selmax" + rand.String(5)
 		spec := map[string]any{}
-		for _, name := range []string{"a", "b", "c", "d", "e", "f", "g", "h", "i"} {
+		for _, name := range []string{"a", "b", "c", "d", "e", "f", "g"} {
 			spec[name] = "string | selectable=true"
 		}
 		rgd := generator.NewResourceGraphDefinition("selectable-max-"+rand.String(5),
@@ -228,7 +228,7 @@ var _ = Describe("CRD selectable fields", func() {
 		DeferCleanup(func(ctx SpecContext) {
 			_ = env.Client.Delete(ctx, rgd)
 		})
-		expectRGDInactiveWithError(ctx, rgd, "at most 8 selectable fields are allowed, found 9")
+		expectRGDInactiveWithError(ctx, rgd, "at most 6 selectable fields are allowed, found 7")
 	})
 })
 

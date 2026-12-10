@@ -646,26 +646,14 @@ func TestSynthesizeCRDSelectableFields(t *testing.T) {
 		assert.Nil(t, got.Spec.Versions[0].SelectableFields)
 	})
 
-	t.Run("duplicate paths collapse", func(t *testing.T) {
-		got, err := synthesize(t, []string{".environment", ".environment"})
+	t.Run("six paths are accepted", func(t *testing.T) {
+		got, err := synthesize(t, []string{".a", ".b", ".c", ".d", ".e", ".f"})
 		require.NoError(t, err)
-		assert.Equal(t, []extv1.SelectableField{
-			{JSONPath: ".spec.environment"},
-		}, got.Spec.Versions[0].SelectableFields)
+		require.Len(t, got.Spec.Versions[0].SelectableFields, 6)
 	})
 
-	t.Run("more than 8 paths is rejected", func(t *testing.T) {
-		_, err := synthesize(t, []string{".a", ".b", ".c", ".d", ".e", ".f", ".g", ".h", ".i"})
-		require.ErrorContains(t, err, "at most 8 selectable fields are allowed, found 9")
-	})
-
-	t.Run("a path without a leading dot is rejected", func(t *testing.T) {
-		_, err := synthesize(t, []string{"environment"})
-		require.ErrorContains(t, err, `invalid selectable field path "environment"`)
-	})
-
-	t.Run("array notation is rejected", func(t *testing.T) {
-		_, err := synthesize(t, []string{".items[0].name"})
-		require.ErrorContains(t, err, "invalid selectable field path")
+	t.Run("more than six paths is rejected", func(t *testing.T) {
+		_, err := synthesize(t, []string{".a", ".b", ".c", ".d", ".e", ".f", ".g"})
+		require.ErrorContains(t, err, "at most 6 selectable fields are allowed, found 7")
 	})
 }

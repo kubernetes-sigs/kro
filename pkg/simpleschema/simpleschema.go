@@ -46,7 +46,11 @@ func BuildOpenAPISchema(obj map[string]any, customTypes map[string]any) (*extv1.
 	if err != nil {
 		return nil, nil, err
 	}
-	return t.buildSchema(obj)
+	schema, err := t.buildSchema(obj)
+	if err != nil {
+		return nil, nil, err
+	}
+	return schema, t.selectablePaths(), nil
 }
 
 // ApplyObjectMarkers applies marker-only SimpleSchema syntax to an object

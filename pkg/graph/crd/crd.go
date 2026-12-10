@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	extv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	apiextvalidation "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/validation"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/kubernetes-sigs/kro/api/v1alpha1"
@@ -26,9 +27,11 @@ import (
 	"github.com/kubernetes-sigs/kro/pkg/simpleschema"
 )
 
-// maxSelectableFields is the Kubernetes limit on
-// spec.versions[].selectableFields (apiextensions validation.MaxSelectableFields).
-const maxSelectableFields = 8
+// maxUserConfiguredSelectableFields is how many selectable fields an RGD author
+// may mark. Kubernetes allows apiextvalidation.MaxSelectableFields per CRD
+// version; two slots stay reserved so kro can later mark status.state (and one
+// more field) selectable without breaking schemas that already use the limit.
+const maxUserConfiguredSelectableFields = apiextvalidation.MaxSelectableFields - 2
 
 // SynthesizeCRD generates a CustomResourceDefinition for a given API version and kind
 // with the provided spec and status schemas.
@@ -156,30 +159,16 @@ func newCRDSchema(spec, status extv1.JSONSchemaProps, statusFieldsOverride bool,
 // specSelectableFields prefixes spec-relative JSONPaths (".environment") into
 // CRD selectable fields (".spec.environment"). An empty input returns nil so a
 // generated CRD is unchanged when no field is marked selectable.
-func specSelectableFields(specPaths []string) ([]extv1.SelectableField, error) {
-	if len(specPaths) == 0 {
+func specSelectableFields(paths []string) ([]extv1.SelectableField, error) {
+	if len(paths) > maxUserConfiguredSelectableFields {
+		return nil, fmt.Errorf("at most %d selectable fields are allowed, found %d", maxUserConfiguredSelectableFields, len(paths))
+	}
+	if len(paths) == 0 {
 		return nil, nil
 	}
-
-	fields := make([]extv1.SelectableField, 0, len(specPaths))
-	seen := make(map[string]struct{}, len(specPaths))
-	for _, path := range specPaths {
-		if !strings.HasPrefix(path, ".") || strings.ContainsAny(path, "[]") {
-			return nil, fmt.Errorf("invalid selectable field path %q", path)
-		}
-		jsonPath := ".spec" + path
-		if _, ok := seen[jsonPath]; ok {
-			continue
-		}
-		seen[jsonPath] = struct{}{}
-		fields = append(fields, extv1.SelectableField{JSONPath: jsonPath})
-	}
-	if len(fields) > maxSelectableFields {
-		listed := make([]string, len(fields))
-		for i, field := range fields {
-			listed[i] = field.JSONPath
-		}
-		return nil, fmt.Errorf("at most %d selectable fields are allowed, found %d: %s", maxSelectableFields, len(fields), strings.Join(listed, ", "))
+	fields := make([]extv1.SelectableField, len(paths))
+	for i, p := range paths {
+		fields[i] = extv1.SelectableField{JSONPath: ".spec" + p}
 	}
 	return fields, nil
 }

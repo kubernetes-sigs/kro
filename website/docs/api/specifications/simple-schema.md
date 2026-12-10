@@ -276,7 +276,7 @@ region: string | required=true selectable=true
 replicas: integer | default=1
 ```
 
-Kubernetes accepts only string, integer, and boolean fields, including enums of those types. The JSON path has to point at a scalar, so the marker is rejected on numbers, objects, and arrays, and on any field nested inside an array or a map. A CRD version allows at most 8 selectable fields. `selectable=false` does not publish the field. On a type alias, `selectable=true` applies everywhere that alias is used unless the use site sets `selectable=false`.
+Kubernetes accepts only string, integer, and boolean fields, including enums of those types. The JSON path has to point at a scalar, so the marker is rejected on numbers, objects, and arrays, and on any field nested inside an array or a map. An RGD may mark at most 6 selectable fields. Kubernetes allows 8 per CRD version; kro reserves the other two so it can later mark `status.state` selectable without breaking existing schemas. `selectable=false` does not publish the field. On a type alias, `selectable=true` applies everywhere that alias is used unless the use site sets `selectable=false`.
 
 The marker is read from the instance spec and from custom types that spec uses. Status fields are CEL expressions, so they cannot be marked.
 

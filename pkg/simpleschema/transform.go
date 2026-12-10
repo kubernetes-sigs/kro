@@ -38,17 +38,16 @@ type customType struct {
 	selectablePaths []string
 }
 
-// selectableInfo describes selectable scalars at or beneath a schema node.
-type selectableInfo struct {
-	// self is true when this node is a selectable scalar.
-	self bool
-	// under lists JSONPaths of selectable scalars beneath this node.
-	// Each path starts with ".".
-	under []string
-}
-
 type transformer struct {
 	customTypes map[string]customType
+	// path is the field stack of the object currently being built.
+	path []string
+	// selectable are JSONPaths, each starting with ".", recorded while building.
+	selectable []string
+	// definedSelectable is set when a type alias itself is a selectable scalar.
+	definedSelectable bool
+	// definedPaths are selectable paths inherited while defining a type alias.
+	definedPaths []string
 }
 
 // newTransformer creates a new transformer with the given custom types.
@@ -113,15 +112,21 @@ func (t *transformer) loadCustomTypes(customTypes map[string]any) error {
 
 	for _, name := range order {
 		spec := customTypes[name]
-		schema, required, info, err := t.buildCustomTypeSchema(name, spec)
+		t.definedSelectable = false
+		t.definedPaths = nil
+		start := len(t.selectable)
+		schema, required, err := t.buildCustomTypeSchema(name, spec)
 		if err != nil {
 			return fmt.Errorf("building schema for %s: %w", name, err)
 		}
+		rel := append([]string{}, t.selectable[start:]...)
+		rel = append(rel, t.definedPaths...)
+		t.selectable = t.selectable[:start]
 		t.customTypes[name] = customType{
 			Schema:          *schema,
 			Required:        required,
-			selectable:      info.self,
-			selectablePaths: info.under,
+			selectable:      t.definedSelectable,
+			selectablePaths: rel,
 		}
 	}
 
@@ -129,52 +134,48 @@ func (t *transformer) loadCustomTypes(customTypes map[string]any) error {
 }
 
 // buildCustomTypeSchema builds a schema for a custom type definition.
-// Returns the schema, whether the type has required=true, and selectable
-// fields at or under a value of the type.
+// Returns the schema and whether the type has required=true.
+// Selectable paths are recorded on the transformer.
 // Precondition: spec is string or map[string]interface{} (parseSpec validates this).
-func (t *transformer) buildCustomTypeSchema(name string, spec any) (*extv1.JSONSchemaProps, bool, selectableInfo, error) {
+func (t *transformer) buildCustomTypeSchema(name string, spec any) (*extv1.JSONSchemaProps, bool, error) {
 	switch val := spec.(type) {
 	case string:
 		// Type alias: "MyType": "string | default=foo"
 		dummyParent := &extv1.JSONSchemaProps{}
-		schema, info, err := t.buildFieldFromString(name, val, dummyParent)
+		schema, err := t.buildFieldFromString(name, val, dummyParent)
 		if err != nil {
-			return nil, false, selectableInfo{}, err
+			return nil, false, err
 		}
-		required := len(dummyParent.Required) > 0
-		return schema, required, info, nil
+		return schema, len(dummyParent.Required) > 0, nil
 	default:
 		// Struct type: "MyType": { "field": "string" }
-		schema, paths, err := t.buildSchema(val.(map[string]any))
+		schema, err := t.buildSchema(val.(map[string]any))
 		if err != nil {
-			return nil, false, selectableInfo{}, err
+			return nil, false, err
 		}
-		return schema, false, selectableInfo{under: paths}, nil
+		return schema, false, nil
 	}
 }
 
-func (t *transformer) buildSchema(spec map[string]any) (*extv1.JSONSchemaProps, []string, error) {
+func (t *transformer) buildSchema(spec map[string]any) (*extv1.JSONSchemaProps, error) {
 	schema := &extv1.JSONSchemaProps{
 		Type:       "object",
 		Properties: make(map[string]extv1.JSONSchemaProps),
 	}
 
 	childHasDefault := false
-	var selectable []string
 
 	for fieldName, fieldSpec := range spec {
-		fieldSchema, info, err := t.buildFieldSchema(fieldName, fieldSpec, schema)
+		t.path = append(t.path, fieldName)
+		fieldSchema, err := t.buildFieldSchema(fieldName, fieldSpec, schema)
+		t.path = t.path[:len(t.path)-1]
 		if err != nil {
-			return nil, nil, fmt.Errorf("field %s: %w", fieldName, err)
+			return nil, fmt.Errorf("field %s: %w", fieldName, err)
 		}
 		schema.Properties[fieldName] = *fieldSchema
 
 		if fieldSchema.Default != nil {
 			childHasDefault = true
-		}
-		selectable, err = appendSelectable(selectable, fieldName, info)
-		if err != nil {
-			return nil, nil, fmt.Errorf("field %s: %w", fieldName, err)
 		}
 	}
 
@@ -189,39 +190,30 @@ func (t *transformer) buildSchema(spec map[string]any) (*extv1.JSONSchemaProps, 
 	// nondeterministic order. Sort it to keep the synthesized CRD stable across
 	// builds (avoids spurious server-side-apply diffs on re-reconcile).
 	slices.Sort(schema.Required)
-	slices.Sort(selectable)
-	selectable = slices.Compact(selectable)
-	if len(selectable) == 0 {
-		selectable = nil
-	}
 
-	return schema, selectable, nil
+	return schema, nil
 }
 
-func (t *transformer) buildFieldSchema(name string, spec any, parent *extv1.JSONSchemaProps) (*extv1.JSONSchemaProps, selectableInfo, error) {
+func (t *transformer) buildFieldSchema(name string, spec any, parent *extv1.JSONSchemaProps) (*extv1.JSONSchemaProps, error) {
 	switch val := spec.(type) {
 	case string:
 		return t.buildFieldFromString(name, val, parent)
 	case map[string]any:
-		schema, paths, err := t.buildSchema(val)
-		if err != nil {
-			return nil, selectableInfo{}, err
-		}
-		return schema, selectableInfo{under: paths}, nil
+		return t.buildSchema(val)
 	default:
-		return nil, selectableInfo{}, fmt.Errorf("unexpected type: %T", spec)
+		return nil, fmt.Errorf("unexpected type: %T", spec)
 	}
 }
 
-func (t *transformer) buildFieldFromString(name, fieldValue string, parent *extv1.JSONSchemaProps) (*extv1.JSONSchemaProps, selectableInfo, error) {
+func (t *transformer) buildFieldFromString(name, fieldValue string, parent *extv1.JSONSchemaProps) (*extv1.JSONSchemaProps, error) {
 	typ, markers, err := ParseField(fieldValue)
 	if err != nil {
-		return nil, selectableInfo{}, err
+		return nil, err
 	}
 
 	schema, err := typ.Schema(t)
 	if err != nil {
-		return nil, selectableInfo{}, err
+		return nil, err
 	}
 
 	// Check if this is a custom type that has required=true
@@ -232,34 +224,77 @@ func (t *transformer) buildFieldFromString(name, fieldValue string, parent *extv
 	}
 
 	if err := applyMarkers(schema, markers, name, parent); err != nil {
-		return nil, selectableInfo{}, err
+		return nil, err
 	}
 
-	info, err := t.fieldSelectable(typ, markers)
+	self, under, err := t.fieldSelectable(typ, markers)
 	if err != nil {
-		return nil, selectableInfo{}, err
+		return nil, err
 	}
-	return schema, info, nil
+	if err := t.recordFieldSelectable(self, under); err != nil {
+		return nil, err
+	}
+	return schema, nil
 }
 
 // fieldSelectable reports selectable scalars for a field. A selectable=false
 // marker on the use site clears a type-alias default of selectable=true.
 // Nested paths from a struct type are kept either way: the marker is about
 // this field, not the fields inside it.
-func (t *transformer) fieldSelectable(typ types.Type, markers []*Marker) (selectableInfo, error) {
+func (t *transformer) fieldSelectable(typ types.Type, markers []*Marker) (bool, []string, error) {
 	on, set, err := selectableMarker(markers)
 	if err != nil {
-		return selectableInfo{}, err
+		return false, nil, err
 	}
 	inherited, under, err := t.typeSelectable(typ)
 	if err != nil {
-		return selectableInfo{}, err
+		return false, nil, err
 	}
 	self := inherited
 	if set {
 		self = on
 	}
-	return selectableInfo{self: self, under: under}, nil
+	return self, under, nil
+}
+
+// recordFieldSelectable appends the current path when this field is selectable.
+// A type alias is not itself a path, so its selectable state is saved for the
+// use site instead of being recorded here.
+func (t *transformer) recordFieldSelectable(self bool, under []string) error {
+	if !self && len(under) == 0 {
+		return nil
+	}
+	if len(t.path) == 0 {
+		t.definedSelectable = self
+		t.definedPaths = under
+		return nil
+	}
+	name := t.path[len(t.path)-1]
+	if name == "" || strings.ContainsAny(name, ".[]") {
+		return fmt.Errorf("field name %q cannot be used in a selectable field JSONPath", name)
+	}
+	if self {
+		t.selectable = append(t.selectable, t.joinedPath())
+	}
+	base := t.joinedPath()
+	for _, rel := range under {
+		t.selectable = append(t.selectable, base+rel)
+	}
+	return nil
+}
+
+func (t *transformer) joinedPath() string {
+	return "." + strings.Join(t.path, ".")
+}
+
+// selectablePaths returns the recorded JSONPaths, sorted and de-duplicated.
+func (t *transformer) selectablePaths() []string {
+	if len(t.selectable) == 0 {
+		return nil
+	}
+	out := slices.Clone(t.selectable)
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // selectableMarker returns the last selectable marker. set is false when the
@@ -310,23 +345,4 @@ func (t *transformer) typeSelectable(typ types.Type) (bool, []string, error) {
 	default:
 		return false, nil, nil
 	}
-}
-
-// appendSelectable adds fieldName's selectable paths to paths.
-// JSONPath segments use dot notation, which cannot express empty names or
-// names containing ".", "[", or "]".
-func appendSelectable(paths []string, fieldName string, info selectableInfo) ([]string, error) {
-	if !info.self && len(info.under) == 0 {
-		return paths, nil
-	}
-	if fieldName == "" || strings.ContainsAny(fieldName, ".[]") {
-		return nil, fmt.Errorf("field name %q cannot be used in a selectable field JSONPath", fieldName)
-	}
-	if info.self {
-		paths = append(paths, "."+fieldName)
-	}
-	for _, child := range info.under {
-		paths = append(paths, "."+fieldName+child)
-	}
-	return paths, nil
 }

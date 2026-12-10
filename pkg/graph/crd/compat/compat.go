@@ -16,6 +16,8 @@ package compat
 
 import (
 	"fmt"
+	"slices"
+	"strings"
 
 	v1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
@@ -79,12 +81,43 @@ func CompareVersions(oldVersions, newVersions []v1.CustomResourceDefinitionVersi
 		report.AddNonBreakingChange("version.additionalPrinterColumns", AdditionalPrinterColumnsChanged, "", "")
 	}
 
-	// Selectable fields live next to printer columns on the CRD version.
-	// A change is non-breaking: existing objects stay valid, and the CRD
-	// still needs to be patched so field selectors follow the schema.
-	if !equality.Semantic.DeepEqual(oldVersion.SelectableFields, newVersion.SelectableFields) {
-		report.AddNonBreakingChange("version.selectableFields", SelectableFieldsChanged, "", "")
-	}
+	// Adding a selectable field does not break existing objects, but the CRD
+	// still has to be patched. Removing one breaks clients that already query
+	// with that field selector.
+	compareSelectableFields(report, oldVersion.SelectableFields, newVersion.SelectableFields)
 
 	return report, nil
+}
+
+func compareSelectableFields(report *Report, oldFields, newFields []v1.SelectableField) {
+	oldPaths := selectableFieldPaths(oldFields)
+	newPaths := selectableFieldPaths(newFields)
+
+	var removed, added []string
+	for path := range oldPaths {
+		if _, ok := newPaths[path]; !ok {
+			removed = append(removed, path)
+		}
+	}
+	for path := range newPaths {
+		if _, ok := oldPaths[path]; !ok {
+			added = append(added, path)
+		}
+	}
+	slices.Sort(removed)
+	for _, path := range removed {
+		report.AddBreakingChange("version.selectableFields", SelectableFieldRemoved, path, "")
+	}
+	if len(added) > 0 {
+		slices.Sort(added)
+		report.AddNonBreakingChange("version.selectableFields", SelectableFieldsChanged, "", strings.Join(added, ", "))
+	}
+}
+
+func selectableFieldPaths(fields []v1.SelectableField) map[string]struct{} {
+	paths := make(map[string]struct{}, len(fields))
+	for _, field := range fields {
+		paths[field.JSONPath] = struct{}{}
+	}
+	return paths
 }

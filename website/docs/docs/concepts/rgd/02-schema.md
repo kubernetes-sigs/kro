@@ -606,7 +606,7 @@ schema:
 kubectl get applications --field-selector spec.environment=prod
 ```
 
-Only string, integer, and boolean fields can be marked, including enums of those types. Objects, numbers, arrays, and fields nested inside an array or a map are rejected, and a CRD version allows at most 8 selectable fields. Status fields are inferred from CEL expressions and cannot take the marker. See the [SimpleSchema specification](../../../api/specifications/simple-schema.md#selectable-fields) for the marker rules.
+Only string, integer, and boolean fields can be marked, including enums of those types. Objects, numbers, arrays, and fields nested inside an array or a map are rejected. An RGD may mark at most 6 selectable fields. Kubernetes allows 8 per CRD version; kro reserves the other two so it can later mark `status.state` selectable without breaking existing schemas. Status fields are inferred from CEL expressions and cannot take the marker. See the [SimpleSchema specification](../../../api/specifications/simple-schema.md#selectable-fields) for the marker rules.
 
 ## Complete Example
 

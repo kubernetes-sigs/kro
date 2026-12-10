@@ -327,6 +327,63 @@ func TestCompareVersions(t *testing.T) {
 			expectBreaking:   false,
 			nonBreakingCount: 0,
 		},
+		{
+			name: "breaking change - selectable field removed",
+			oldVersions: []v1.CustomResourceDefinitionVersion{
+				{
+					Name: "v1",
+					Schema: &v1.CustomResourceValidation{
+						OpenAPIV3Schema: &v1.JSONSchemaProps{Type: "object"},
+					},
+					SelectableFields: []v1.SelectableField{
+						{JSONPath: ".spec.environment"},
+						{JSONPath: ".spec.region"},
+					},
+				},
+			},
+			newVersions: []v1.CustomResourceDefinitionVersion{
+				{
+					Name: "v1",
+					Schema: &v1.CustomResourceValidation{
+						OpenAPIV3Schema: &v1.JSONSchemaProps{Type: "object"},
+					},
+					SelectableFields: []v1.SelectableField{{JSONPath: ".spec.environment"}},
+				},
+			},
+			expectError:       false,
+			expectBreaking:    true,
+			breakingCount:     1,
+			checkBreakingType: SelectableFieldRemoved,
+		},
+		{
+			name: "no change - selectable fields reordered",
+			oldVersions: []v1.CustomResourceDefinitionVersion{
+				{
+					Name: "v1",
+					Schema: &v1.CustomResourceValidation{
+						OpenAPIV3Schema: &v1.JSONSchemaProps{Type: "object"},
+					},
+					SelectableFields: []v1.SelectableField{
+						{JSONPath: ".spec.environment"},
+						{JSONPath: ".spec.region"},
+					},
+				},
+			},
+			newVersions: []v1.CustomResourceDefinitionVersion{
+				{
+					Name: "v1",
+					Schema: &v1.CustomResourceValidation{
+						OpenAPIV3Schema: &v1.JSONSchemaProps{Type: "object"},
+					},
+					SelectableFields: []v1.SelectableField{
+						{JSONPath: ".spec.region"},
+						{JSONPath: ".spec.environment"},
+					},
+				},
+			},
+			expectError:    false,
+			expectBreaking: false,
+		},
 	}
 
 	for _, tt := range tests {
@@ -359,8 +416,13 @@ func TestCompareVersions(t *testing.T) {
 				assert.Equal(t, tt.nonBreakingCount, len(result.NonBreakingChanges),
 					"Unexpected number of non-breaking changes")
 			}
-			if tt.name == "no change - identical selectable fields" {
+			if tt.name == "no change - identical selectable fields" || tt.name == "no change - selectable fields reordered" {
 				assert.Empty(t, result.NonBreakingChanges)
+				assert.Empty(t, result.BreakingChanges)
+			}
+			if tt.name == "breaking change - selectable field removed" {
+				assert.Empty(t, result.NonBreakingChanges)
+				assert.Equal(t, ".spec.region", result.BreakingChanges[0].OldValue)
 			}
 			if tt.name == "non-breaking change - selectable fields changed" {
 				require.NotEmpty(t, result.NonBreakingChanges)

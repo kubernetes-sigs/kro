@@ -52,6 +52,17 @@ import (
 	"github.com/kubernetes-sigs/kro/pkg/requeue"
 )
 
+type revisionWatcher struct {
+	dynamiccontroller.InstanceWatcher
+	ignoreStatus map[string]schema.GroupVersionResource
+}
+
+func (w revisionWatcher) Watch(req dynamiccontroller.WatchRequest) error {
+	gvr, ok := w.ignoreStatus[req.NodeID]
+	req.IgnoreStatusOnly = ok && gvr == req.GVR && req.Selector == nil
+	return w.InstanceWatcher.Watch(req)
+}
+
 // reconcileViaGraphEngine reconciles a non-deleting instance. Deletion uses the
 // ApplySet/finalizer path instead.
 //
@@ -201,6 +212,9 @@ func (c *Controller) reconcileViaGraphEngine(
 		}
 		l[applyset.ApplysetPartOfLabel] = applysetPartOf
 		obj.SetLabels(l)
+	}
+	if len(latest.IgnoreStatusUpdates) > 0 && dcWatcher != nil {
+		dcWatcher = revisionWatcher{dcWatcher, latest.IgnoreStatusUpdates}
 	}
 	applyResult, applyErr := c.graphEngineExecutor.ApplyWithLabeler(ctx, rt, dcWatcher, extraLabel)
 

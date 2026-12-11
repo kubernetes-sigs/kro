@@ -237,6 +237,47 @@ func scalarReq(nodeID string, gvr schema.GroupVersionResource, name, ns string) 
 	return WatchRequest{NodeID: nodeID, GVR: gvr, Name: name, Namespace: ns}
 }
 
+func TestStatusOnlyRoutingAcrossOwnersAndRevisions(t *testing.T) {
+	c, rec, _ := newTestCoordinator(t, NopObserver[string]{})
+	reader := scalarReq("child", gvrB, "shared", "ns")
+	ignore := reader
+	ignore.IgnoreStatusOnly = true
+	w := c.For("changing")
+	require.NoError(t, w.Watch(ignore))
+	w.Done(true)
+	other := c.For("always")
+	require.NoError(t, other.Watch(reader))
+	other.Done(true)
+	selector := c.For("collection")
+	require.NoError(t, selector.Watch(collectionReq("list", gvrB, "ns", labels.Everything())))
+	selector.Done(true)
+
+	event := kwatch.Event{Type: kwatch.EventUpdate, GVR: gvrB, Name: "shared", Namespace: "ns", UnchangedGenerationAndMetadata: true}
+	check := func(changing bool) {
+		t.Helper()
+		n := len(rec.snapshot())
+		c.RouteEvent(event)
+		want := []string{"always", "collection"}
+		if changing {
+			want = append(want, "changing")
+		}
+		assert.ElementsMatch(t, want, rec.snapshot()[n:])
+	}
+	check(false)
+	require.NoError(t, w.Watch(reader))
+	check(true) // a newly declared status dependency takes effect immediately
+	w.Done(false)
+	check(false) // failed reconcile restores the committed watch
+	require.NoError(t, w.Watch(reader))
+	w.Done(true)
+	require.NoError(t, w.Watch(ignore))
+	check(true) // committed reader stays live until the new revision commits
+	w.Done(true)
+	check(false)
+	event.UnchangedGenerationAndMetadata = false
+	check(true)
+}
+
 func collectionReq(nodeID string, gvr schema.GroupVersionResource, ns string, sel labels.Selector) WatchRequest {
 	return WatchRequest{NodeID: nodeID, GVR: gvr, Namespace: ns, Selector: sel}
 }

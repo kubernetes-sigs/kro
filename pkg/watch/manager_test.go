@@ -404,6 +404,48 @@ func TestEnsureWatch_NeverSyncs_RetainsInformer(t *testing.T) {
 	assert.Equal(t, 0, wm.ActiveWatchCount())
 }
 
+func TestStatusOnlyUpdateMetadata(t *testing.T) {
+	base := &v1.PartialObjectMetadata{ObjectMeta: v1.ObjectMeta{
+		UID: "uid", Name: "child", Generation: 1, ResourceVersion: "10",
+		ManagedFields: []v1.ManagedFieldsEntry{{Manager: "controller"}, {Manager: "writer", Subresource: "status"}},
+	}}
+	for _, tc := range []struct {
+		name      string
+		change    func(*v1.PartialObjectMetadata)
+		unchanged bool
+	}{
+		{"resource version", func(*v1.PartialObjectMetadata) {}, true},
+		{"status field ownership", func(o *v1.PartialObjectMetadata) { o.ManagedFields[1].Manager = "recommender" }, true},
+		{"desired state", func(o *v1.PartialObjectMetadata) { o.Generation++ }, false},
+		{"unknown generation", func(o *v1.PartialObjectMetadata) { o.Generation = 0 }, false},
+		{"replacement", func(o *v1.PartialObjectMetadata) { o.UID = "other" }, false},
+		{"resync", func(o *v1.PartialObjectMetadata) { o.ResourceVersion = base.ResourceVersion }, false},
+		{"labels", func(o *v1.PartialObjectMetadata) { o.Labels = map[string]string{"team": "test"} }, false},
+		{"annotations", func(o *v1.PartialObjectMetadata) { o.Annotations = map[string]string{"key": "value"} }, false},
+		{"main field ownership", func(o *v1.PartialObjectMetadata) { o.ManagedFields[0].Manager = "other" }, false},
+		{"owner references", func(o *v1.PartialObjectMetadata) { o.OwnerReferences = []v1.OwnerReference{{Name: "parent"}} }, false},
+		{"finalizers", func(o *v1.PartialObjectMetadata) { o.Finalizers = []string{"example.com/cleanup"} }, false},
+		{"terminating", func(o *v1.PartialObjectMetadata) { now := v1.Now(); o.DeletionTimestamp = &now }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			after := base.DeepCopy()
+			after.ResourceVersion = "11"
+			tc.change(after)
+			original, updated := base.DeepCopy(), after.DeepCopy()
+			var event Event
+			handler := (&gvrWatch{}).eventHandlerFuncs(func(e Event) { event = e })
+			handler.OnUpdate(base, after)
+			assert.Equal(t, tc.unchanged, event.UnchangedGenerationAndMetadata)
+			assert.Equal(t, original, base)
+			assert.Equal(t, updated, after)
+			handler.OnAdd(after, false)
+			assert.False(t, event.UnchangedGenerationAndMetadata)
+			handler.OnDelete(after)
+			assert.False(t, event.UnchangedGenerationAndMetadata)
+		})
+	}
+}
+
 func TestEnsureWatch_RecoversInPlace_NoRebuild(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = v1.AddMetaToScheme(scheme)

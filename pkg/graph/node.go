@@ -96,6 +96,9 @@ type NodeMeta struct {
 	Namespaced bool
 	// Dependencies lists the IDs of nodes this node depends on.
 	Dependencies []string
+	// StatusIndependent means no expression in this RGD can observe a
+	// status-only write to this managed scalar resource.
+	StatusIndependent bool
 }
 
 // addDependency appends dep to the dependency list if not already present.
@@ -176,12 +179,13 @@ func (n *Node) DeepCopy() *Node {
 
 	cp := &Node{
 		Meta: NodeMeta{
-			ID:           n.Meta.ID,
-			Index:        n.Meta.Index,
-			Type:         n.Meta.Type,
-			GVR:          n.Meta.GVR,
-			Namespaced:   n.Meta.Namespaced,
-			Dependencies: slices.Clone(n.Meta.Dependencies),
+			ID:                n.Meta.ID,
+			Index:             n.Meta.Index,
+			Type:              n.Meta.Type,
+			GVR:               n.Meta.GVR,
+			Namespaced:        n.Meta.Namespaced,
+			Dependencies:      slices.Clone(n.Meta.Dependencies),
+			StatusIndependent: n.Meta.StatusIndependent,
 		},
 		IncludeWhen: slices.Clone(n.IncludeWhen),
 		ReadyWhen:   slices.Clone(n.ReadyWhen),

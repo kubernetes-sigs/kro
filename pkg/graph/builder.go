@@ -365,6 +365,7 @@ func (b *Builder) compileSource(src source) (*Graph, *extv1.JSONSchemaProps, err
 	maps.Copy(resourceSchemas, schemas)
 	resourceSchemas[InstanceNodeID] = src.SchemaVarSchema()
 
+	markStatusIndependentNodes(nodes, bc.checkedASTs)
 	g := &Graph{
 		DAG:              dag,
 		Instance:         instance,

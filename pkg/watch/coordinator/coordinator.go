@@ -24,6 +24,7 @@
 package coordinator
 
 import (
+	"slices"
 	"sync"
 
 	"github.com/go-logr/logr"
@@ -56,6 +57,9 @@ type WatchRequest struct {
 	// Selector matches a collection of resources by label. Non-nil flips this
 	// request into a collection watch.
 	Selector labels.Selector
+	// IgnoreStatusOnly applies to scalar watches of CRDs with a verified
+	// status subresource when this owner cannot observe status-only writes.
+	IgnoreStatusOnly bool
 }
 
 // isCollection reports whether this is a selector-based collection watch.
@@ -137,8 +141,9 @@ type ownerState struct {
 }
 
 type scalarEntry[K comparable] struct {
-	nodeID string
-	key    K
+	nodeID           string
+	key              K
+	ignoreStatusOnly bool
 }
 
 type collectionEntry[K comparable] struct {
@@ -219,6 +224,9 @@ func (c *Coordinator[K]) RouteEvent(event kwatch.Event) {
 	if byName, ok := c.scalarIndex[event.GVR]; ok {
 		nn := types.NamespacedName{Name: event.Name, Namespace: event.Namespace}
 		for _, entry := range byName[nn] {
+			if entry.ignoreStatusOnly && event.UnchangedGenerationAndMetadata {
+				continue
+			}
 			matched[entry.key] = struct{}{}
 		}
 	}
@@ -486,12 +494,11 @@ func (c *Coordinator[K]) addScalarIndexLocked(key K, req WatchRequest) {
 		c.scalarIndex[req.GVR] = byName
 	}
 	nn := types.NamespacedName{Name: req.Name, Namespace: req.Namespace}
-	for _, entry := range byName[nn] {
-		if entry.key == key && entry.nodeID == req.NodeID {
-			return
-		}
+	entry := scalarEntry[K]{nodeID: req.NodeID, key: key, ignoreStatusOnly: req.IgnoreStatusOnly}
+	if slices.Contains(byName[nn], entry) {
+		return
 	}
-	byName[nn] = append(byName[nn], scalarEntry[K]{nodeID: req.NodeID, key: key})
+	byName[nn] = append(byName[nn], entry)
 	c.obs.OnAddRequest(req.GVR, false)
 }
 
@@ -547,7 +554,7 @@ func (c *Coordinator[K]) removeScalarIndexLocked(key K, req *WatchRequest) {
 	}
 	filtered := entries[:0]
 	for _, entry := range entries {
-		if entry.key == key && entry.nodeID == req.NodeID {
+		if entry.key == key && entry.nodeID == req.NodeID && entry.ignoreStatusOnly == req.IgnoreStatusOnly {
 			continue
 		}
 		filtered = append(filtered, entry)
@@ -647,7 +654,7 @@ func SameWatchTarget(a, b *WatchRequest) bool {
 		return false
 	}
 	if !a.isCollection() {
-		return true
+		return a.IgnoreStatusOnly == b.IgnoreStatusOnly
 	}
 	return a.Selector.String() == b.Selector.String()
 }

@@ -22,9 +22,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	extv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/event"
@@ -37,6 +39,30 @@ import (
 	"github.com/kubernetes-sigs/kro/pkg/graph/revisions"
 	"github.com/kubernetes-sigs/kro/pkg/metadata"
 )
+
+func TestStatusIndependentCRDs(t *testing.T) {
+	gvr := schema.GroupVersionResource{Group: "example.test", Version: "v1", Resource: "widgets"}
+	scheme := runtime.NewScheme()
+	require.NoError(t, extv1.AddToScheme(scheme))
+	crd := &extv1.CustomResourceDefinition{
+		ObjectMeta: metav1.ObjectMeta{Name: "widgets.example.test"},
+		Spec: extv1.CustomResourceDefinitionSpec{Versions: []extv1.CustomResourceDefinitionVersion{
+			{Name: "v1", Served: true, Subresources: &extv1.CustomResourceSubresources{Status: &extv1.CustomResourceSubresourceStatus{}}},
+			{Name: "v2", Served: true},
+			{Name: "v3", Subresources: &extv1.CustomResourceSubresources{Status: &extv1.CustomResourceSubresourceStatus{}}},
+		}},
+	}
+	r := GraphRevisionReconciler{crdReader: fake.NewClientBuilder().WithScheme(scheme).WithObjects(crd).Build()}
+	g := &graph.Graph{Nodes: map[string]*graph.Node{}}
+	for id, target := range map[string]schema.GroupVersionResource{
+		"eligible": gvr, "reader": gvr, "noStatus": {Group: gvr.Group, Version: "v2", Resource: gvr.Resource},
+		"unserved": {Group: gvr.Group, Version: "v3", Resource: gvr.Resource},
+		"core":     {Version: "v1", Resource: "configmaps"}, "unknown": {Group: "other.test", Version: "v1", Resource: "widgets"},
+	} {
+		g.Nodes[id] = &graph.Node{Meta: graph.NodeMeta{GVR: target, StatusIndependent: id != "reader"}}
+	}
+	assert.Equal(t, map[string]schema.GroupVersionResource{"eligible": gvr}, r.statusIndependentCRDs(t.Context(), g))
+}
 
 func TestGraphRevisionReconcilerCases(t *testing.T) {
 	compiled := testCompiledGraph()

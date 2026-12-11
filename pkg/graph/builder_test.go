@@ -66,6 +66,61 @@ func disableOmitFeatureGate(t *testing.T) {
 
 var defaultRGDConfig = Config{MaxCollectionDimensionSize: 5}
 
+func TestChildStatusDependencies(t *testing.T) {
+	resolver, discovery := k8s.NewFakeResolver()
+	builder := &Builder{schemaResolver: resolver, restMapper: restmapper.NewDeferredDiscoveryRESTMapper(memory2.NewMemCacheClient(discovery))}
+	pod := map[string]any{"apiVersion": "v1", "kind": "Pod", "metadata": map[string]any{"name": "example"}}
+	for _, tc := range []struct {
+		name        string
+		status      map[string]any
+		ready       []string
+		extra       []generator.ResourceGraphDefinitionOption
+		independent bool
+	}{
+		{name: "unread", independent: true},
+		{name: "metadata presence", status: map[string]any{"applied": "${has(child.metadata) && has(child.metadata.name)}"}, independent: true},
+		{name: "desired state", status: map[string]any{"count": "${size(child.spec.containers)}"}, independent: true},
+		{name: "projected status", status: map[string]any{"phase": "${child.status.phase}"}},
+		{name: "readiness", ready: []string{"${child.status.phase == 'Running'}"}},
+		{name: "condition", status: map[string]any{"conditions": []any{"${runtime.newCondition({type: 'Operational', status: child.status.phase == 'Running' ? 'True' : 'False', reason: 'Phase', message: ''})}"}}},
+		{name: "sibling template", extra: []generator.ResourceGraphDefinitionOption{
+			generator.WithResource("other", map[string]any{"apiVersion": "v1", "kind": "ConfigMap", "metadata": map[string]any{"name": "other"}, "data": map[string]any{"phase": "${child.status.phase}"}}, nil, nil),
+		}},
+		{name: "includeWhen", extra: []generator.ResourceGraphDefinitionOption{
+			generator.WithResource("other", map[string]any{"apiVersion": "v1", "kind": "ConfigMap", "metadata": map[string]any{"name": "${child.metadata.name}"}}, nil, []string{"${child.status.phase == 'Running'}"}),
+		}},
+		{name: "forEach", extra: []generator.ResourceGraphDefinitionOption{
+			generator.WithResourceCollection("others", map[string]any{"apiVersion": "v1", "kind": "ConfigMap", "metadata": map[string]any{"name": "${phase}"}}, []krov1alpha1.ForEachDimension{{"phase": "${[child.status.phase]}"}}, nil, nil),
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := []generator.ResourceGraphDefinitionOption{
+				generator.WithSchema("WatchTest", "v1alpha1", map[string]any{"name": "string"}, tc.status),
+				generator.WithResource("child", pod, tc.ready, nil),
+			}
+			rgd := generator.NewResourceGraphDefinition("watch-test", append(opts, tc.extra...)...)
+			g, err := builder.NewResourceGraphDefinition(rgd, defaultRGDConfig)
+			require.NoError(t, err)
+			assert.Equal(t, tc.independent, g.Nodes["child"].Meta.StatusIndependent)
+		})
+	}
+}
+
+func TestIndirectChildStatusReads(t *testing.T) {
+	env, err := cel.NewEnv(cel.Variable("child", cel.DynType))
+	require.NoError(t, err)
+	for _, expr := range []string{"child", "child.metadata", "child.metadata.resourceVersion", "child.metadata.managedFields",
+		"child['status']", "[child].map(x, x.status)", "has(child.status)", "child.metadata['resourceVersion']"} {
+		t.Run(expr, func(t *testing.T) {
+			checked, issues := env.Compile(expr)
+			require.NoError(t, issues.Err())
+			child := &Node{Meta: NodeMeta{Type: NodeTypeResource}}
+			markStatusIndependentNodes(map[string]*Node{"child": child}, map[checkedASTKey]*cel.Ast{{env, expr}: checked})
+			assert.False(t, child.Meta.StatusIndependent)
+		})
+	}
+}
+
 func TestLookupSchemaAtField_AdditionalProperties(t *testing.T) {
 	tests := []struct {
 		name         string

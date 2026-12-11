@@ -18,6 +18,8 @@ import (
 	"strings"
 	"sync"
 
+	"k8s.io/apimachinery/pkg/runtime/schema"
+
 	krov1alpha1 "github.com/kubernetes-sigs/kro/api/v1alpha1"
 	"github.com/kubernetes-sigs/kro/pkg/graph"
 	"github.com/kubernetes-sigs/kro/pkg/metrics"
@@ -59,6 +61,9 @@ type Entry struct {
 	// CompiledGraph is populated for active revisions.
 	// Registry writes enforce that Active never exists without a graph.
 	CompiledGraph *graph.Graph
+	// IgnoreStatusUpdates names managed scalar children with independent CEL
+	// reads and a verified CRD status subresource in this revision.
+	IgnoreStatusUpdates map[string]schema.GroupVersionResource
 
 	// RGDSpec is an optional copy of the source RGD spec at the time this
 	// revision was compiled. Populated by the graphrevision controller so

@@ -20,7 +20,9 @@ import (
 	"fmt"
 	"time"
 
+	extv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -42,6 +44,7 @@ type compileGraphFunc func(*krov1alpha1.ResourceGraphDefinition, graph.Config) (
 // GraphRevisionReconciler reconciles GraphRevision objects.
 type GraphRevisionReconciler struct {
 	client.Client
+	crdReader               client.Reader
 	compileGraph            compileGraphFunc
 	registry                *revisions.Registry
 	rgdConfig               graph.Config
@@ -67,6 +70,9 @@ func NewGraphRevisionReconciler(
 // SetupWithManager sets up the controller with the Manager.
 func (r *GraphRevisionReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	r.Client = mgr.GetClient()
+	// CRDs can be large. This infrequent per-revision lookup does not need
+	// a cluster-wide informer for full CRD objects.
+	r.crdReader = mgr.GetAPIReader()
 
 	return ctrl.NewControllerManagedBy(mgr).
 		For(
@@ -181,13 +187,53 @@ func (r *GraphRevisionReconciler) reconcileGraphRevision(
 	// after status has been written successfully.
 	snapshotSpec := revision.Spec.Snapshot.Spec
 	return compiledGraph.TopologicalOrder, resourcesInfo, &revisions.Entry{
-		OwnerKey:      revision.Spec.Snapshot.Name,
-		Revision:      revision.Spec.Revision,
-		SpecHash:      specHash,
-		State:         revisions.RevisionStateActive,
-		CompiledGraph: compiledGraph,
-		RGDSpec:       &snapshotSpec,
+		OwnerKey:            revision.Spec.Snapshot.Name,
+		Revision:            revision.Spec.Revision,
+		SpecHash:            specHash,
+		State:               revisions.RevisionStateActive,
+		CompiledGraph:       compiledGraph,
+		IgnoreStatusUpdates: r.statusIndependentCRDs(ctx, compiledGraph),
+		RGDSpec:             &snapshotSpec,
 	}, nil
+}
+
+// For a CRD with a status subresource, changes to desired content advance
+// generation. Check this for the served version once per GVR per revision.
+func (r *GraphRevisionReconciler) statusIndependentCRDs(ctx context.Context, g *graph.Graph) map[string]schema.GroupVersionResource {
+	if r.crdReader == nil {
+		return nil
+	}
+	var children map[string]schema.GroupVersionResource
+	verified := make(map[schema.GroupVersionResource]bool)
+	for id, node := range g.Nodes {
+		gvr := node.Meta.GVR
+		if !node.Meta.StatusIndependent || gvr.Group == "" {
+			continue
+		}
+		if _, seen := verified[gvr]; !seen {
+			verified[gvr] = r.hasStatusSubresource(ctx, gvr)
+		}
+		if verified[gvr] {
+			if children == nil {
+				children = make(map[string]schema.GroupVersionResource)
+			}
+			children[id] = gvr
+		}
+	}
+	return children
+}
+
+func (r *GraphRevisionReconciler) hasStatusSubresource(ctx context.Context, gvr schema.GroupVersionResource) bool {
+	var crd extv1.CustomResourceDefinition
+	if err := r.crdReader.Get(ctx, client.ObjectKey{Name: gvr.Resource + "." + gvr.Group}, &crd); err != nil {
+		return false
+	}
+	for _, v := range crd.Spec.Versions {
+		if v.Name == gvr.Version {
+			return v.Served && v.Subresources != nil && v.Subresources.Status != nil
+		}
+	}
+	return false
 }
 
 func (r *GraphRevisionReconciler) compileGraphRevision(

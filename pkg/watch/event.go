@@ -41,8 +41,7 @@ const (
 )
 
 // Event is a normalized watch event emitted by the [Manager].
-// Consumers decide what to act on -- no old/new comparison or generation
-// filtering is performed by the watch layer.
+// Consumers decide which changes should enqueue their owners.
 type Event struct {
 	Type      EventType
 	GVR       schema.GroupVersionResource
@@ -53,6 +52,11 @@ type Event struct {
 	// (populated only for update events). Used by collection watches to detect
 	// label changes that cause an object to enter or leave a selector match.
 	OldLabels map[string]string
+	// UnchangedGenerationAndMetadata is true for real updates of the same UID
+	// where only resourceVersion and status managed fields may have changed
+	// in the informer metadata. Interpreting this as a status-only change
+	// requires a resource whose generation tracks all desired-state changes.
+	UnchangedGenerationAndMetadata bool
 }
 
 // EventHandler processes a single watch event. The [Manager] invokes the

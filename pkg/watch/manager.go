@@ -457,6 +457,11 @@ func (w *gvrWatch) eventHandlerFuncs(onEvent EventHandler) cache.ResourceEventHa
 			if oldMeta, err := meta.Accessor(oldObj); err == nil {
 				e.OldLabels = maps.Clone(oldMeta.GetLabels())
 			}
+			old, oldOK := oldObj.(*metav1.PartialObjectMetadata)
+			next, nextOK := newObj.(*metav1.PartialObjectMetadata)
+			if oldOK && nextOK {
+				e.UnchangedGenerationAndMetadata = unchangedGenerationAndMetadata(old.ObjectMeta, next.ObjectMeta)
+			}
 			onEvent(*e)
 		},
 		DeleteFunc: func(obj any) {

@@ -56,7 +56,7 @@ func TestAuthorStatusPatchNode_StripsControllerOwnedFields(t *testing.T) {
 
 		rgd := rgdWithStatus(`{"foo":"${schema.spec.foo}","state":"${schema.spec.state}","conditions":[]}`)
 
-		node, ok, err := authorStatusPatchNode(rgd)
+		node, ok, err := authorStatusPatchNode(rgd, "")
 		require.NoError(t, err)
 		require.True(t, ok, "an RGD with a genuine author field must still yield a patch node")
 		require.NotNil(t, node.Patch)
@@ -78,7 +78,7 @@ func TestAuthorStatusPatchNode_StripsControllerOwnedFields(t *testing.T) {
 
 		rgd := rgdWithStatus(`{"state":"${schema.spec.state}","conditions":[]}`)
 
-		node, ok, err := authorStatusPatchNode(rgd)
+		node, ok, err := authorStatusPatchNode(rgd, "")
 		require.NoError(t, err)
 		assert.False(t, ok,
 			"stripping state and conditions leaves an empty status, so no patch node is synthesized")

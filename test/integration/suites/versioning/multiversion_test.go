@@ -348,6 +348,48 @@ var _ = Describe("MultiVersion", func() {
 		waitForRGDActive(ctx, env.Client, rgd)
 	})
 
+	It("keeps a field only the new hub declares on an instance held on the old hub", func(ctx SpecContext) {
+		kind := "HeldHubFieldApp"
+		rgd := manualRGD("test-held-hub-field-"+rand.String(5), kind, nil)
+		createRGD(ctx, rgd)
+		held := createInstance(ctx, kind, namespace, "held")
+
+		updateRGD(ctx, env.Client, rgd.Name, func(rgd *krov1alpha1.ResourceGraphDefinition) {
+			schemaVersions("v1beta1", previousVersion("v1alpha1", hubSpec))(rgd)
+			rgd.Spec.Schema.Spec = toRawExtension(map[string]any{
+				"value":    hubSpec["value"],
+				"replicas": "integer | default=1",
+			})
+		})
+		waitForRGDActive(ctx, env.Client, rgd)
+		Eventually(func(g Gomega, ctx SpecContext) {
+			g.Expect(storageVersionOf(instanceCRD(g, ctx, kind))).To(Equal("v1beta1"))
+		}, 60*time.Second, 250*time.Millisecond).WithContext(ctx).Should(Succeed())
+
+		beta := held.DeepCopy()
+		beta.SetAPIVersion("kro.run/v1beta1")
+		updateInstance(ctx, env.Client, beta, func(live *unstructured.Unstructured) {
+			Expect(unstructured.SetNestedField(live.Object, int64(9), "spec", "replicas")).To(Succeed())
+			Expect(unstructured.SetNestedField(live.Object, "edited", "spec", "value")).To(Succeed())
+		})
+
+		// The held revision still reconciles the edit it knows about.
+		Eventually(func(g Gomega, ctx SpecContext) {
+			cm := &corev1.ConfigMap{}
+			g.Expect(env.Client.Get(ctx, types.NamespacedName{Namespace: namespace, Name: "held-cm"}, cm)).To(Succeed())
+			g.Expect(cm.Data).To(HaveKeyWithValue("value", "edited"))
+		}, 60*time.Second, 250*time.Millisecond).WithContext(ctx).Should(Succeed())
+
+		Consistently(func(g Gomega, ctx SpecContext) {
+			live := beta.DeepCopy()
+			g.Expect(env.Client.Get(ctx, client.ObjectKeyFromObject(beta), live)).To(Succeed())
+			replicas, _, err := unstructured.NestedInt64(live.Object, "spec", "replicas")
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(replicas).To(Equal(int64(9)))
+			g.Expect(instanceGraphRevision(g, ctx, beta)).To(Equal(int64(1)))
+		}, 5*time.Second, 500*time.Millisecond).WithContext(ctx).Should(Succeed())
+	})
+
 	It("takes a rejected hub move back", func(ctx SpecContext) {
 		kind := "RevertMoveApp"
 		rgd := configMapRGD("test-revert-move-"+rand.String(5), kind, nil)

@@ -27,7 +27,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/tools/record"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -337,12 +336,8 @@ func (c *Controller) Reconcile(ctx context.Context, req ctrl.Request) (err error
 // condition-transition events/metrics.
 func (c *Controller) reconcileSuspended(ctx context.Context, inst *unstructured.Unstructured) error {
 	// Keep the instance managed even while suspended so deletion still works.
-	patched, err := c.stampInstanceMetadata(ctx, inst)
-	if err != nil {
+	if err := c.stampInstanceMetadata(ctx, inst); err != nil {
 		return err
-	}
-	if patched != nil {
-		inst.Object = patched.Object
 	}
 
 	wireStatus := captureWireStatus(inst)
@@ -356,25 +351,20 @@ func (c *Controller) reconcileSuspended(ctx context.Context, inst *unstructured.
 	// nothing to mark not-ready beyond the suspend condition). Author conditions
 	// are carried forward from the wire since they cannot be re-evaluated while
 	// suspended.
-	ri := c.client.Dynamic().Resource(c.gvrFor(inst))
-	var instanceClient dynamic.ResourceInterface = ri
-	if c.namespaced {
-		instanceClient = ri.Namespace(inst.GetNamespace())
-	}
-	return c.persistNodeFreeStatus(ctx, instanceClient, inst, wireStatus, v1alpha1.InstanceStateActive)
+	return c.persistNodeFreeStatus(ctx, c.instanceClient(inst), inst, wireStatus, v1alpha1.InstanceStateActive)
 }
 
 // stampInstanceMetadata stamps the kro finalizer and instance-management labels
-// directly via the dynamic client and returns the server's patched object when
-// a write was needed (nil when the instance was already correct).
-func (c *Controller) stampInstanceMetadata(ctx context.Context, inst *unstructured.Unstructured) (*unstructured.Unstructured, error) {
+// directly via the dynamic client and rebinds inst to the server's patched
+// object when a write was needed.
+func (c *Controller) stampInstanceMetadata(ctx context.Context, inst *unstructured.Unstructured) error {
 	// Fast path: nothing to do if labels and finalizer are already present.
 	hasFinalizer := metadata.HasInstanceFinalizer(inst)
 	needFinalizer := !hasFinalizer
 	hasInventoryMetadata := hasAnyApplySetInventoryMetadata(inst)
 	if needFinalizer && hasInventoryMetadata {
 		if err := applyset.ValidateParentInventory(inst); err != nil {
-			return nil, fmt.Errorf(
+			return fmt.Errorf(
 				"cannot install finalizer with invalid applyset inventory: %w", err)
 		}
 	}
@@ -390,10 +380,10 @@ func (c *Controller) stampInstanceMetadata(ctx context.Context, inst *unstructur
 	}
 
 	if !needFinalizer && !needLabelPatch {
-		return nil, nil
+		return nil
 	}
 
-	patch := instanceSSAPatch(inst)
+	patch := c.instancePatch(inst)
 	patchLabels := maps.Clone(wantLabels)
 	if needFinalizer && !hasInventoryMetadata {
 		emptyInventory := applyset.Metadata{
@@ -406,24 +396,23 @@ func (c *Controller) stampInstanceMetadata(ctx context.Context, inst *unstructur
 	patch.SetLabels(patchLabels)
 	metadata.SetInstanceFinalizer(patch)
 
-	ri := c.client.Dynamic().Resource(c.gvrFor(inst))
-	var instClient dynamic.ResourceInterface
-	if c.namespaced {
-		instClient = ri.Namespace(inst.GetNamespace())
-	} else {
-		instClient = ri
-	}
-	patched, err := instClient.Apply(ctx, inst.GetName(), patch, metav1.ApplyOptions{
+	patched, err := c.instanceClient(inst).Apply(ctx, inst.GetName(), patch, metav1.ApplyOptions{
 		FieldManager: FieldManagerForLabeler,
 		Force:        true,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("graph-engine: failed stamping instance metadata: %w", err)
+		return fmt.Errorf("graph-engine: failed stamping instance metadata: %w", err)
 	}
-	if patched != nil {
+	switch {
+	case patched == nil:
+	case patched.GetAPIVersion() == inst.GetAPIVersion():
 		inst.Object = patched.Object
+	default:
+		// The hub's answer must not replace an instance read at its revision's
+		// version: the held graph would see the hub's fields and defaults.
+		inst.Object["metadata"] = patched.Object["metadata"]
 	}
-	return patched, nil
+	return nil
 }
 
 var applySetAnnotationKeys = [...]string{

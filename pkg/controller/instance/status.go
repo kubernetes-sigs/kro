@@ -204,7 +204,7 @@ const keepTargetRevision int64 = -1
 // revision the instance is trying to reach, so a pin that cannot be served
 // stays visible on the instance. Zero clears it; keepTargetRevision leaves it.
 func (c *Controller) updateConditionsStatus(ctx context.Context, inst *unstructured.Unstructured, targetGraphRevision int64) error {
-	ri := c.client.Dynamic().Resource(c.gvrFor(inst))
+	ri := c.client.Dynamic().Resource(c.gvr)
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		var cur *unstructured.Unstructured
 		var err error
@@ -388,14 +388,10 @@ func (c *Controller) persistConditionsAndState(
 		return nil
 	}
 
-	patchObj := instanceSSAPatch(inst)
+	patchObj := c.instancePatch(inst)
 	patchObj.Object["status"] = status
 
-	ri := c.client.Dynamic().Resource(c.gvrFor(inst))
-	var instanceClient dynamic.ResourceInterface = ri
-	if c.namespaced {
-		instanceClient = ri.Namespace(inst.GetNamespace())
-	}
+	instanceClient := c.instanceClient(inst)
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		_, aerr := instanceClient.ApplyStatus(ctx, inst.GetName(), patchObj, metav1.ApplyOptions{
 			FieldManager: instanceStatusFieldManager,

@@ -28,6 +28,8 @@ import (
 	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/kubernetes-sigs/kro/pkg/graph/revisions"
+	"github.com/kubernetes-sigs/kro/pkg/graphengine/executor"
+	"github.com/kubernetes-sigs/kro/pkg/metadata"
 )
 
 // controllerTestParentGVRBeta is the same instance resource served under a
@@ -36,26 +38,56 @@ var controllerTestParentGVRBeta = schema.GroupVersionResource{
 	Group: "kro.run", Version: "v1beta1", Resource: "webapps",
 }
 
-// TestGVRForUsesTheInstancesOwnVersion pins that reads and writes go through
-// the version the instance object itself carries, not the version the
-// controller was registered with: with several served versions, writing
-// through the wrong one drops fields that version does not declare.
-func TestGVRForUsesTheInstancesOwnVersion(t *testing.T) {
-	raw := newControllerTestDynamicClient(t)
+// TestInstanceWritesGoThroughTheHub: an instance read under another served
+// version is written through the hub, where the API server prunes nothing.
+func TestInstanceWritesGoThroughTheHub(t *testing.T) {
+	stored := newInstanceObject("demo", "default")
+	require.NoError(t, unstructured.SetNestedField(stored.Object, "hub-only", "spec", "extra"))
+	raw := newControllerTestDynamicClient(t, stored)
 	c, _ := newGraphEngineControllerUnderTest(t, raw, testEmptyRGDSpec(), revisions.RevisionStateActive, nil, nil)
 
-	registered := newInstanceObject("demo", "default")
-	assert.Equal(t, controllerTestParentGVR, c.gvrFor(registered),
-		"an instance at the registered version keeps that version")
+	held := newInstanceObject("demo", "default")
+	held.SetAPIVersion(controllerTestParentGVRBeta.GroupVersion().String())
 
-	served := newInstanceObject("demo", "default")
-	served.SetAPIVersion("kro.run/v1beta1")
-	assert.Equal(t, controllerTestParentGVRBeta, c.gvrFor(served),
-		"an instance read under another served version is written back under it")
+	assert.Equal(t, controllerTestParentGVR.GroupVersion().String(), c.instancePatch(held).GetAPIVersion())
 
-	bare := &unstructured.Unstructured{Object: map[string]any{}}
-	assert.Equal(t, controllerTestParentGVR, c.gvrFor(bare),
-		"an object without a version falls back to the registered GVR")
+	require.NoError(t, c.stampInstanceMetadata(context.Background(), held))
+	var patched []schema.GroupVersionResource
+	for _, action := range raw.Actions() {
+		if patch, ok := action.(k8stesting.PatchAction); ok {
+			patched = append(patched, patch.GetResource())
+		}
+	}
+	assert.Equal(t, []schema.GroupVersionResource{controllerTestParentGVR}, patched)
+
+	assert.True(t, metadata.HasInstanceFinalizer(held), "the stamped metadata is taken from the hub's answer")
+	assert.Equal(t, controllerTestParentGVRBeta.GroupVersion().String(), held.GetAPIVersion())
+	_, found, err := unstructured.NestedString(held.Object, "spec", "extra")
+	require.NoError(t, err)
+	assert.False(t, found, "the hub's answer must not hand its fields to a graph held on another version")
+}
+
+// TestOwnStatusAtReaddressesTheAuthorStatusEntry: the ledger entry follows the
+// hub, so it is never released through the version it was first written under.
+func TestOwnStatusAtReaddressesTheAuthorStatusEntry(t *testing.T) {
+	inst := newInstanceObject("demo", "default")
+	own := executor.Contribution{
+		APIVersion: "kro.run/v1alpha1", Kind: "WebApp", Namespace: "default", Name: "demo",
+		Subresource: "status", FieldManager: "m",
+	}
+	other := executor.Contribution{APIVersion: "v1", Kind: "ConfigMap", Namespace: "default", Name: "demo", FieldManager: "m"}
+	sibling := own
+	sibling.Name = "other"
+
+	prior := []executor.Contribution{own, other, sibling}
+	got := ownStatusAt(prior, inst, "kro.run/v1beta1")
+
+	moved := own
+	moved.APIVersion = "kro.run/v1beta1"
+	assert.Equal(t, []executor.Contribution{moved, other, sibling}, got)
+	assert.Equal(t, "kro.run/v1alpha1", prior[0].APIVersion, "the input is not modified")
+	assert.False(t, contributedBeyondOwnStatus([]executor.Contribution{moved}, inst),
+		"the writeback through the hub is still the instance's own status")
 }
 
 // TestGetInstanceAtVersionReadsThroughTheRequestedVersion covers the re-read

@@ -125,10 +125,8 @@ func (c *Controller) reconcileViaGraphEngine(
 	}
 
 	// Stamp the kro finalizer and management labels on the instance.
-	if patched, err := c.stampInstanceMetadata(ctx, inst); err != nil {
+	if err := c.stampInstanceMetadata(ctx, inst); err != nil {
 		return err
-	} else if patched != nil {
-		inst.Object = patched.Object
 	}
 
 	// Snapshot wire status BEFORE the marker writes built-in defaults, and
@@ -147,6 +145,7 @@ func (c *Controller) reconcileViaGraphEngine(
 		}
 		return c.delayedRequeue(fmt.Errorf("read patch contributions: %w", err))
 	}
+	priorContribs = ownStatusAt(priorContribs, inst, c.gvr.GroupVersion().String())
 
 	// Build a per-reconcile Runtime.
 	var rtOpts []geruntime.Option
@@ -156,7 +155,9 @@ func (c *Controller) reconcileViaGraphEngine(
 
 	gvrStr := c.gvr.String()
 	comp := rgdadapter.WithInstanceCRD(c.graphEngineCompiler, entry.CompiledGraph.CRD)
-	rt, _, err := rgdadapter.BuildRuntimeForInstanceCached(rgd, inst, comp, c.programCache, rtOpts...)
+	// The author status is written through the hub like every other write to
+	// the instance, see instanceClient.
+	rt, _, err := rgdadapter.BuildRuntimeForInstanceCachedAt(rgd, inst, c.gvr.Version, comp, c.programCache, rtOpts...)
 	if err != nil {
 		metrics.InstanceGraphResolutionFailuresTotal.WithLabelValues(gvrStr, "build_failed").Inc()
 		log.Error(err, "graph-engine: BuildRuntimeForInstance failed")
@@ -952,26 +953,21 @@ func orphanApplyOrder(candidate applyset.OrphanCandidate) int {
 // label are written together so they stay mutually consistent — writing
 // group-kinds without recomputing the hash would fail ValidateParentInventory
 // and wedge deletion.
-// instanceClient returns the dynamic ResourceInterface for the parent instance,
-// namespaced to the instance when the RGD is namespace-scoped.
+// instanceClient is the client every write to the parent instance goes through:
+// the hub. A write through a previous version prunes what only the hub declares.
 func (c *Controller) instanceClient(inst *unstructured.Unstructured) dynamic.ResourceInterface {
-	ri := c.client.Dynamic().Resource(c.gvrFor(inst))
+	ri := c.client.Dynamic().Resource(c.gvr)
 	if c.namespaced {
 		return ri.Namespace(inst.GetNamespace())
 	}
 	return ri
 }
 
-// gvrFor returns the instance GVR at the version the object itself carries.
-// With multiple served versions the registered GVR (the hub at registration
-// time) may differ from the version an instance is read and written under;
-// writing through the wrong version loses fields the hub does not declare.
-func (c *Controller) gvrFor(inst *unstructured.Unstructured) schema.GroupVersionResource {
-	gvr := c.gvr
-	if version := inst.GroupVersionKind().Version; version != "" {
-		gvr.Version = version
-	}
-	return gvr
+// instancePatch is instanceSSAPatch addressed to the hub, see instanceClient.
+func (c *Controller) instancePatch(inst *unstructured.Unstructured) *unstructured.Unstructured {
+	patch := instanceSSAPatch(inst)
+	patch.SetAPIVersion(c.gvr.GroupVersion().String())
+	return patch
 }
 
 // getInstanceAtVersion reads the instance through a specific served version of
@@ -999,7 +995,7 @@ func (c *Controller) patchInstanceApplySetMetadata(ctx context.Context, inst *un
 		return nil
 	}
 
-	patchObj := instanceSSAPatch(inst)
+	patchObj := c.instancePatch(inst)
 	patchObj.SetLabels(wantLabels)
 	patchObj.SetAnnotations(wantAnnotations)
 

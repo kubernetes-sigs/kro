@@ -93,12 +93,22 @@ func BuildRuntimeForInstance(
 	c Compiler,
 	opts ...runtime.Option,
 ) (*runtime.Runtime, *v1alpha1.Graph, error) {
+	return buildRuntimeForInstance(rgd, instance, "", c, opts...)
+}
+
+func buildRuntimeForInstance(
+	rgd *v1alpha1.ResourceGraphDefinition,
+	instance *unstructured.Unstructured,
+	statusVersion string,
+	c Compiler,
+	opts ...runtime.Option,
+) (*runtime.Runtime, *v1alpha1.Graph, error) {
 	if err := validateBuildInputs(rgd, instance, c); err != nil {
 		return nil, nil, err
 	}
 
 	// Step 1: translate RGD resources → Graph nodes.
-	g, err := ResourceGraphDefinitionToGraph(rgd)
+	g, err := translate(rgd, statusVersion)
 	if err != nil {
 		return nil, nil, fmt.Errorf("rgdadapter: translate: %w", err)
 	}
@@ -165,6 +175,19 @@ func BuildRuntimeForInstanceCached(
 	cache ProgramCache,
 	opts ...runtime.Option,
 ) (*runtime.Runtime, *v1alpha1.Graph, error) {
+	return BuildRuntimeForInstanceCachedAt(rgd, instance, "", c, cache, opts...)
+}
+
+// BuildRuntimeForInstanceCachedAt is BuildRuntimeForInstanceCached with the
+// author-status writeback addressed to statusVersion, see translate.
+func BuildRuntimeForInstanceCachedAt(
+	rgd *v1alpha1.ResourceGraphDefinition,
+	instance *unstructured.Unstructured,
+	statusVersion string,
+	c Compiler,
+	cache ProgramCache,
+	opts ...runtime.Option,
+) (*runtime.Runtime, *v1alpha1.Graph, error) {
 	if err := validateBuildInputs(rgd, instance, c); err != nil {
 		return nil, nil, err
 	}
@@ -172,7 +195,7 @@ func BuildRuntimeForInstanceCached(
 	// node. Without a cache or a schema, fall back to the inline path (which
 	// infers the type from the baked-in instance value).
 	if cache == nil || rgd.Spec.Schema == nil {
-		return BuildRuntimeForInstance(rgd, instance, c, opts...)
+		return buildRuntimeForInstance(rgd, instance, statusVersion, c, opts...)
 	}
 
 	// Per-instance schema DATA — injected at runtime, never compiled in.
@@ -184,7 +207,7 @@ func BuildRuntimeForInstanceCached(
 	// Translate + prepend the EMPTY, schema-typed `schema` node. The resulting
 	// GraphSpec is byte-identical for every instance of this revision, so the
 	// cache hashes to the same key.
-	g, err := ResourceGraphDefinitionToGraph(rgd)
+	g, err := translate(rgd, statusVersion)
 	if err != nil {
 		return nil, nil, fmt.Errorf("rgdadapter: translate: %w", err)
 	}

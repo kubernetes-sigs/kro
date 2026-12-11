@@ -16,9 +16,11 @@ package instance
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/kubernetes-sigs/kro/api/v1alpha1"
 	"github.com/kubernetes-sigs/kro/pkg/dynamiccontroller"
@@ -55,13 +57,32 @@ func (r *instanceRevisions) settled(recorded int64, failed bool, result executor
 // the instance in every cycle and is not a resource of the revision.
 func contributedBeyondOwnStatus(contributions []executor.Contribution, inst *unstructured.Unstructured) bool {
 	for _, c := range contributions {
-		ownStatus := c.Subresource == "status" && c.APIVersion == inst.GetAPIVersion() && c.Kind == inst.GetKind() &&
-			c.Namespace == inst.GetNamespace() && c.Name == inst.GetName()
-		if !ownStatus {
+		if !isOwnStatus(c, inst) {
 			return true
 		}
 	}
 	return false
+}
+
+// isOwnStatus reports whether c is the author status writeback of inst, under
+// whichever served version it was written.
+func isOwnStatus(c executor.Contribution, inst *unstructured.Unstructured) bool {
+	gv, err := schema.ParseGroupVersion(c.APIVersion)
+	return err == nil && c.Subresource == "status" &&
+		gv.Group == inst.GroupVersionKind().Group && c.Kind == inst.GetKind() &&
+		c.Namespace == inst.GetNamespace() && c.Name == inst.GetName()
+}
+
+// ownStatusAt readdresses the author status entries of a ledger to apiVersion.
+// Left under a previous version they are released through it, which prunes.
+func ownStatusAt(contributions []executor.Contribution, inst *unstructured.Unstructured, apiVersion string) []executor.Contribution {
+	out := slices.Clone(contributions)
+	for i := range out {
+		if isOwnStatus(out[i], inst) {
+			out[i].APIVersion = apiVersion
+		}
+	}
+	return out
 }
 
 // resolveTargetRevision decides which graph revision an instance must

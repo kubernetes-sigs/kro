@@ -1,6 +1,6 @@
 # KREP-021: kro CLI
 
-> **Draft.** Supersedes [#1234](https://github.com/kubernetes-sigs/kro/pull/1234), which superseded [#1156](https://github.com/kubernetes-sigs/kro/pull/1156).
+> Supersedes [#1234](https://github.com/kubernetes-sigs/kro/pull/1234), which superseded [#1156](https://github.com/kubernetes-sigs/kro/pull/1156).
 > Scope narrowed 2026-09 following review on [#1234](https://github.com/kubernetes-sigs/kro/pull/1234).
 
 ## Summary
@@ -74,9 +74,17 @@ kro validate rgd -f rgd.yaml \
 kro validate instance --rgd-path rgd.yaml --instance-path instance.yaml
 ```
 
-`graph.NewBuilder` currently takes `*rest.Config` and `*http.Client` positionally
-(`pkg/graph/builder.go:57`). Offline resolution requires an abstraction against these two.
-That refactor results in code `generate` can then use.
+As of v0.10.0 both compile entry points accept a schema resolver and a REST mapper from the
+caller: `graph.WithSchemaResolver` and `graph.WithRESTMapper` on the RGD builder
+(`pkg/graph/builder.go`), and `compiler.NewCompilerWithDependencies` for Graph
+(`pkg/graphengine/compiler/compiler.go`). The CLI uses these entry points as they are. It
+needs no new abstraction in the builder or the compiler.
+
+`validate` and `generate` still pass a `*rest.Config` today
+(`cmd/kro/commands/validate/validate.go`), which selects the cluster-backed defaults. What is
+missing is the offline pair: a `resolver.SchemaResolver` over CRD files and bundled Kubernetes
+schemas, and a static `meta.RESTMapper` built from the same sources. `--from-cluster` keeps
+the cluster-backed defaults. `generate` can use the offline pair as well.
 
 `Graph` (KREP-024) is a first-class input alongside RGD. See
 [Relationship to Existing KREPs](#relationship-to-existing-kreps).
@@ -129,8 +137,14 @@ defaults and above all, a working, trustable *upgrade* flow.
 
 `kro install` downloads the rendered manifests from the GitHub release matching its own
 version and applies them directly. Releases already publish them as assets
-(`manifests/rendered/kro-*.yaml` in `.github/workflows/github-release.yaml`), so no new release
-plumbing is needed. It does not link the Helm SDK to avoid go mod bloat and not be just a plain Helm wrapper.
+(`manifests/rendered/kro-*.yaml` in `.github/workflows/github-release.yaml`), so publishing them
+needs no new release workflow. It does not link the Helm SDK to avoid go mod bloat and not be just a plain Helm wrapper.
+
+**Verification.** Releases has no checksums, SBOMs or signatures as of now. The release workflow
+uploads only the rendered manifests, and the images build with `--sbom=none` (`Makefile`).
+Before install pulls anything, the release work adds checksums, SBOMs and cosign
+signatures for the CLI binaries and the rendered manifests. Install verifies the manifests
+before it changes anything in the cluster. The details are left to the implementation PRs.
 
 Embedding the manifests with `go:embed` was rejected. `manifests/rendered/` is gitignored and
 generated at release (`make render-static-manifests`, which needs helm and yq), and `go:embed`
@@ -155,6 +169,11 @@ not going to work, because `go install` rejects modules that have one. With noth
 
 Alternative: keep the module and automate the release: tag kro, bump `cmd/kro/go.mod` to that
 tag, then build.
+
+The choice interacts with the library proposal ([#1258](https://github.com/kubernetes-sigs/kro/issues/1258)).
+Library consumers import the root module, and the fold adds the CLI's dependencies to its
+`go.mod`. As of now, that is two new modules (`go-echarts/v2`, `gopkg.in/yaml.v2`), and `cobra` and
+`pflag` move from indirect to direct. Decide this together with the module boundary #1258.
 
 The Helm SDK was considered and rejected:
 
@@ -375,14 +394,16 @@ into its own KREP.
 ### Work items
 
 1. **Release plumbing.** Fold `cmd/kro` into the root module, `.goreleaser.yaml`, CLI into the
-   release pipeline. No design risk, unblocks distribution of everything else.
-2. **Schema resolver abstraction.** Decouple `graph.NewBuilder` from `*rest.Config`. Bundle
-   Kubernetes OpenAPI schemas and decide which versions to include.
+   release pipeline, including checksums, SBOMs and cosign signatures. No design risk, unblocks
+   distribution of everything else.
+2. **Offline schema sources.** The RGD builder and the Graph compiler already take a schema
+   resolver and a REST mapper. Add the offline implementations over CRD files and bundled
+   Kubernetes OpenAPI schemas, and decide which versions to include.
 3. **`validate instance`** on top of (2).
 4. **`fmt`.**
 5. **`install`.** Fetch the release's `kro-*.yaml` assets, flag patches, SSA with ordering, ApplySet
    prune via `pkg/controller/instance/applyset` (ConfigMap parent, configurable field manager),
-   version detection, Helm install detection. Plus `check`.
+   version detection, Helm install detection, verification of the downloaded manifests. Plus `check`.
 
 ### Sequencing
 
@@ -390,5 +411,6 @@ into its own KREP.
 
 ### Risks
 
-- The `graph.NewBuilder` refactor will touch the controller's compile path, not just the CLI.
+- The offline resolver and REST mapper must agree with the cluster-backed ones, or offline
+  `validate` passes incorrectly on versions that the actual cluster would reject.
 - Deferred Schema Resolution may land first and change the resolver contract underneath (2).

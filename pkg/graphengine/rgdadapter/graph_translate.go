@@ -49,6 +49,12 @@ var ErrUnsupported = errors.New("rgdadapter: unsupported RGD shape")
 // (StatusPatchNodeID) is appended to write them onto the instance's status
 // subresource; see authorStatusPatchNode.
 func ResourceGraphDefinitionToGraph(rgd *v1alpha1.ResourceGraphDefinition) (*v1alpha1.Graph, error) {
+	return translate(rgd, "")
+}
+
+// translate is ResourceGraphDefinitionToGraph with the author-status writeback
+// addressed to statusVersion; empty means the RGD's own schema.apiVersion.
+func translate(rgd *v1alpha1.ResourceGraphDefinition, statusVersion string) (*v1alpha1.Graph, error) {
 	if rgd == nil {
 		return nil, fmt.Errorf("rgdadapter: resourcegraphdefinition is required")
 	}
@@ -77,7 +83,7 @@ func ResourceGraphDefinitionToGraph(rgd *v1alpha1.ResourceGraphDefinition) (*v1a
 	// the RGD's author status FIELDS onto the instance's status subresource.
 	// kro-owned conditions, author conditions, and .status.state stay
 	// controller-side. Absent when the RGD declares no author status fields.
-	statusNode, ok, err := authorStatusPatchNode(rgd)
+	statusNode, ok, err := authorStatusPatchNode(rgd, statusVersion)
 	if err != nil {
 		return nil, err
 	}
@@ -107,7 +113,7 @@ const StatusPatchNodeID = "instance"
 // per-field-tolerant so it never gates on the resources it reads and omits
 // unresolved fields (mirroring ProjectInstanceStatus's per-field progressive
 // projection), and explicitly selects replacement with WithStatusReplace.
-func authorStatusPatchNode(rgd *v1alpha1.ResourceGraphDefinition) (v1alpha1.Node, bool, error) {
+func authorStatusPatchNode(rgd *v1alpha1.ResourceGraphDefinition, statusVersion string) (v1alpha1.Node, bool, error) {
 	if rgd.Spec.Schema == nil {
 		return v1alpha1.Node{}, false, nil
 	}
@@ -138,7 +144,10 @@ func authorStatusPatchNode(rgd *v1alpha1.ResourceGraphDefinition) (v1alpha1.Node
 	if group == "" {
 		group = "kro.run"
 	}
-	apiVersion := group + "/" + rgd.Spec.Schema.APIVersion
+	if statusVersion == "" {
+		statusVersion = rgd.Spec.Schema.APIVersion
+	}
+	apiVersion := group + "/" + statusVersion
 	namespaced := rgd.Spec.Schema.Scope != v1alpha1.ResourceScopeCluster
 
 	metadata := map[string]any{"name": "${schema.metadata.name}"}

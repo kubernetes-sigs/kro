@@ -78,6 +78,9 @@ type GraphRevisionStatus struct {
 	Conditions krov1alpha1.Conditions `json:"conditions,omitempty"`
 	// Resources provides detailed information about each resource in the graph.
 	Resources []krov1alpha1.ResourceInformation `json:"resources,omitempty"`
+	// CELEnvironmentVersion is the kro version that first compiled this snapshot.
+	// Informational: set once and never read; a later kro compiles it again.
+	CELEnvironmentVersion string `json:"celEnvironmentVersion,omitempty"`
 }
 
 // +kubebuilder:object:root=true

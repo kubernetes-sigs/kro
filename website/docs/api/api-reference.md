@@ -184,6 +184,7 @@ _Appears in:_
 | `InstanceManaged` | InstanceConditionTypeInstanceManaged is true when kro has set the<br />finalizers and labels it needs to manage the instance. False with<br />reason "ManagementFailed" otherwise.<br /> |
 | `GraphResolved` | InstanceConditionTypeGraphResolved is true when the instance's runtime<br />graph has been created and all of its resources resolved. False with<br />reason "ResolutionFailed" otherwise.<br /> |
 | `ResourcesReady` | InstanceConditionTypeResourcesReady is true when every resource in the<br />instance's graph has been created and is ready. False with reason<br />"NotReady" while resources are still converging, or "ResourceDeleting"<br />while managed resources are terminating.<br /> |
+| `WatchesHealthy` | InstanceConditionTypeWatchesHealthy is true when every kind the instance<br />watches is delivering change events. Unknown with reason<br />"WatchesPending" while a watch is still listing, False with reason<br />"WatchBlocked" when a kind cannot be listed or watched. Not a Ready<br />dependent.<br /> |
 | `Ready` | GraphConditionTypeReady is true when the graph has converged on its<br />desired state: every node has been reconciled and reports ready.<br /> |
 | `Accepted` | GraphConditionTypeAccepted is true when the graph spec passes<br />validation (unique node IDs, well-formed expressions, dependency<br />graph is acyclic). False with reason "InvalidGraph" otherwise.<br /> |
 

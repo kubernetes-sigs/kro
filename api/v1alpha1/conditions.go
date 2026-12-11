@@ -69,6 +69,8 @@ const (
 // ├── InstanceManaged — finalizers and labels are set
 // ├── GraphResolved   — runtime graph is built and resources resolved
 // └── ResourcesReady  — every resource is created and ready
+//
+// WatchesHealthy is reported alongside Ready and does not feed into it.
 const (
 	// InstanceConditionTypeReady is the root condition on an instance of an
 	// RGD-generated kind. It is true only when InstanceManaged, GraphResolved,
@@ -88,6 +90,12 @@ const (
 	// "NotReady" while resources are still converging, or "ResourceDeleting"
 	// while managed resources are terminating.
 	InstanceConditionTypeResourcesReady ConditionType = "ResourcesReady"
+	// InstanceConditionTypeWatchesHealthy is true when every kind the instance
+	// watches is delivering change events. Unknown with reason
+	// "WatchesPending" while a watch is still listing, False with reason
+	// "WatchBlocked" when a kind cannot be listed or watched. Not a Ready
+	// dependent.
+	InstanceConditionTypeWatchesHealthy ConditionType = "WatchesHealthy"
 )
 
 // KROBuiltinConditionTypes is the set form of the instance built-in
@@ -97,6 +105,7 @@ var KROBuiltinConditionTypes = map[string]struct{}{
 	string(InstanceConditionTypeInstanceManaged): {},
 	string(InstanceConditionTypeGraphResolved):   {},
 	string(InstanceConditionTypeResourcesReady):  {},
+	string(InstanceConditionTypeWatchesHealthy):  {},
 }
 
 // Condition describes one aspect of the observed state of an object managed by

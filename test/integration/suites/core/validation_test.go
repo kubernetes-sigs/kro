@@ -239,6 +239,25 @@ var _ = Describe("Validation", func() {
 			Expect(env.Client.Delete(ctx, rgd)).To(Succeed())
 		})
 
+		It("should reject minimum and maximum on non-numeric spec fields", func(ctx SpecContext) {
+			// Issue #1568: the API server ignores numeric bounds on strings, so
+			// the RGD must not become Active with a bound that never applies.
+			rgd := generator.NewResourceGraphDefinition("test-numeric-bound-on-string",
+				generator.WithSchema(
+					"TestNumericBoundOnString", "v1alpha1",
+					map[string]any{
+						"name":     "string | minimum=3 maximum=5",
+						"replicas": "integer | minimum=1 maximum=10",
+					},
+					nil,
+				),
+			)
+
+			Expect(env.Client.Create(ctx, rgd)).To(Succeed())
+			expectRGDInactiveWithError(ctx, rgd, "minimum marker is only valid for integer and number types, got type: string")
+			Expect(env.Client.Delete(ctx, rgd)).To(Succeed())
+		})
+
 		It("should reject an external collection with a mis-shaped selector object", func(ctx SpecContext) {
 			rgd := generator.NewResourceGraphDefinition("test-invalid-external-selector",
 				generator.WithSchema(

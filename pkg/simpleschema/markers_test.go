@@ -194,6 +194,36 @@ func TestApplyMarkers(t *testing.T) {
 			markers:    "maximum=notanumber",
 			wantErr:    true,
 		},
+		{
+			name:       "minimum on string",
+			schemaType: "string",
+			markers:    "minimum=3",
+			wantErr:    true,
+		},
+		{
+			name:       "maximum on string",
+			schemaType: "string",
+			markers:    "maximum=5",
+			wantErr:    true,
+		},
+		{
+			name:       "minimum on boolean",
+			schemaType: "boolean",
+			markers:    "minimum=0",
+			wantErr:    true,
+		},
+		{
+			name:       "maximum on array",
+			schemaType: "array",
+			markers:    "maximum=1",
+			wantErr:    true,
+		},
+		{
+			name:       "minimum on object",
+			schemaType: "object",
+			markers:    "minimum=1",
+			wantErr:    true,
+		},
 		// Validation marker
 		{
 			name:       "validation rule",

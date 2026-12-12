@@ -421,12 +421,22 @@ func applyFloat64Marker(marker *Marker, errLabel string, assign func(*float64)) 
 	return nil
 }
 
+// applyNumericBoundMarker sets minimum or maximum. The API server only checks
+// those keywords on integer and number fields and ignores them elsewhere, so
+// any other type is rejected instead of producing a bound that does nothing.
+func applyNumericBoundMarker(schema *extv1.JSONSchemaProps, marker *Marker, markerName string, assign func(*float64)) error {
+	if schema.Type != schemaTypeInteger && schema.Type != schemaTypeNumber {
+		return fmt.Errorf("%s marker is only valid for integer and number types, got type: %s", markerName, schema.Type)
+	}
+	return applyFloat64Marker(marker, markerName, assign)
+}
+
 func applyMinimumMarker(schema *extv1.JSONSchemaProps, marker *Marker) error {
-	return applyFloat64Marker(marker, "minimum", func(v *float64) { schema.Minimum = v })
+	return applyNumericBoundMarker(schema, marker, "minimum", func(v *float64) { schema.Minimum = v })
 }
 
 func applyMaximumMarker(schema *extv1.JSONSchemaProps, marker *Marker) error {
-	return applyFloat64Marker(marker, "maximum", func(v *float64) { schema.Maximum = v })
+	return applyNumericBoundMarker(schema, marker, "maximum", func(v *float64) { schema.Maximum = v })
 }
 
 func applyValidationMarker(schema *extv1.JSONSchemaProps, marker *Marker) error {

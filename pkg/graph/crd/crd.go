@@ -19,7 +19,6 @@ import (
 	"strings"
 
 	extv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
-	apiextvalidation "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/validation"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/kubernetes-sigs/kro/api/v1alpha1"
@@ -27,11 +26,15 @@ import (
 	"github.com/kubernetes-sigs/kro/pkg/simpleschema"
 )
 
+// maxSelectableFields is Kubernetes's apiextensions validation limit
+// (MaxSelectableFields) on spec.versions[].selectableFields.
+const maxSelectableFields = 8
+
 // maxUserConfiguredSelectableFields is how many selectable fields an RGD author
-// may mark. Kubernetes allows apiextvalidation.MaxSelectableFields per CRD
-// version; two slots stay reserved so kro can later mark status.state (and one
-// more field) selectable without breaking schemas that already use the limit.
-const maxUserConfiguredSelectableFields = apiextvalidation.MaxSelectableFields - 2
+// may mark. Two of the eight Kubernetes slots stay reserved so kro can later
+// mark status.state (and one more field) selectable without breaking schemas
+// that already use the limit.
+const maxUserConfiguredSelectableFields = maxSelectableFields - 2
 
 // SynthesizeCRD generates a CustomResourceDefinition for a given API version and kind
 // with the provided spec and status schemas.

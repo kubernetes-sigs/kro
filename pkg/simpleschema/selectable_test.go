@@ -190,7 +190,27 @@ func TestBuildOpenAPISchemaSelectable(t *testing.T) {
 			obj: map[string]any{
 				"a.b": "string | selectable=true",
 			},
-			wantErr: "cannot be used in a selectable field JSONPath",
+			wantErr: `field name "a.b" cannot be used in a selectable field JSONPath`,
+		},
+		{
+			// CRD selectableFields JSONPath splits on "." and rejects bracket
+			// notation, so a parent named "a.b" cannot be addressed. ".a.b.zone"
+			// would be read as the fields a, b, zone.
+			name: "selectable child under a dotted field name is rejected",
+			obj: map[string]any{
+				"a.b": map[string]any{
+					"zone": "string | selectable=true",
+				},
+			},
+			wantErr: `field name "a.b" cannot be used in a selectable field JSONPath`,
+		},
+		{
+			name: "dotted field without a selectable descendant is allowed",
+			obj: map[string]any{
+				"a.b": map[string]any{
+					"zone": "string",
+				},
+			},
 		},
 		{
 			name: "nine fields are collected; the CRD layer enforces the limit",

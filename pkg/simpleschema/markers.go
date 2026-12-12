@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"slices"
 	"strconv"
@@ -371,20 +372,30 @@ func applyDefaultMarker(schema *extv1.JSONSchemaProps, marker *Marker) error {
 		}
 		defaultValue = encoded
 	case schemaTypeInteger:
-		if _, err := strconv.ParseInt(marker.Value, 10, 64); err != nil {
+		val, err := strconv.ParseInt(marker.Value, 10, 64)
+		if err != nil {
 			return fmt.Errorf("default value must be a valid integer, got: %s", marker.Value)
 		}
-		defaultValue = []byte(marker.Value)
+		defaultValue = strconv.AppendInt(nil, val, 10)
 	case schemaTypeNumber:
-		if _, err := strconv.ParseFloat(marker.Value, 64); err != nil {
+		val, err := strconv.ParseFloat(marker.Value, 64)
+		if err != nil || math.IsInf(val, 0) || math.IsNaN(val) {
 			return fmt.Errorf("default value must be a valid number, got: %s", marker.Value)
 		}
 		defaultValue = []byte(marker.Value)
+		// ParseFloat accepts spellings that JSON does not, such as .5. Valid JSON
+		// is kept as it is, so whole numbers above 2^53 don't lose precision.
+		if !json.Valid(defaultValue) {
+			if defaultValue, err = json.Marshal(val); err != nil {
+				return fmt.Errorf("failed to encode default value: %w", err)
+			}
+		}
 	case schemaTypeBoolean:
-		if _, err := strconv.ParseBool(marker.Value); err != nil {
+		val, err := strconv.ParseBool(marker.Value)
+		if err != nil {
 			return fmt.Errorf("default value must be a valid boolean, got: %s", marker.Value)
 		}
-		defaultValue = []byte(marker.Value)
+		defaultValue = strconv.AppendBool(nil, val)
 	default:
 		defaultValue = []byte(marker.Value)
 	}
@@ -466,10 +477,11 @@ func applyEnumMarker(schema *extv1.JSONSchemaProps, marker *Marker) error {
 		case schemaTypeString:
 			rawValue = []byte(fmt.Sprintf("%q", val))
 		case schemaTypeInteger:
-			if _, err := strconv.ParseInt(val, 10, 64); err != nil {
+			parsed, err := strconv.ParseInt(val, 10, 64)
+			if err != nil {
 				return fmt.Errorf("failed to parse integer enum value: %w", err)
 			}
-			rawValue = []byte(val)
+			rawValue = strconv.AppendInt(nil, parsed, 10)
 		default:
 			return fmt.Errorf("enum values only supported for string and integer types, got type: %s", schema.Type)
 		}

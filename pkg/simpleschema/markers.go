@@ -93,6 +93,10 @@ const (
 	MarkerTypeListType MarkerType = "listType"
 	// MarkerTypeListMapKey represents the `listMapKey` marker.
 	MarkerTypeListMapKey MarkerType = "listMapKey"
+	// MarkerTypeSelectable represents the `selectable` marker. It does not
+	// change the OpenAPI schema; callers record the field's JSONPath on the
+	// generated CRD as a selectable field.
+	MarkerTypeSelectable MarkerType = "selectable"
 )
 
 func markerTypeFromString(s string) (MarkerType, error) {
@@ -100,7 +104,7 @@ func markerTypeFromString(s string) (MarkerType, error) {
 	case MarkerTypeRequired, MarkerTypeDefault, MarkerTypeDescription,
 		MarkerTypeMinimum, MarkerTypeMaximum, MarkerTypeValidation, MarkerTypeEnum, MarkerTypeImmutable,
 		MarkerTypePattern, MarkerTypeUniqueItems, MarkerTypeMinLength, MarkerTypeMaxLength, MarkerTypeMinItems,
-		MarkerTypeMaxItems, MarkerTypeListType, MarkerTypeListMapKey:
+		MarkerTypeMaxItems, MarkerTypeListType, MarkerTypeListMapKey, MarkerTypeSelectable:
 		return MarkerType(s), nil
 	default:
 		return "", fmt.Errorf("%w: %s", ErrUnknownMarker, s)
@@ -309,6 +313,8 @@ func applyMarker(schema *extv1.JSONSchemaProps, marker *Marker, key string, pare
 		return applyListTypeMarker(schema, marker)
 	case MarkerTypeListMapKey:
 		return applyListMapKeyMarker(schema, marker)
+	case MarkerTypeSelectable:
+		return applySelectableMarker(schema, marker)
 	default:
 		return fmt.Errorf("%w: %s", ErrUnknownMarker, marker.MarkerType)
 	}
@@ -539,6 +545,34 @@ func applyUniqueItemsMarker(schema *extv1.JSONSchemaProps, marker *Marker) error
 
 func applyMinItemsMarker(schema *extv1.JSONSchemaProps, marker *Marker) error {
 	return applyInt64Marker(schema, marker, "minItems", schemaTypeArray, func(v *int64) { schema.MinItems = v })
+}
+
+func applySelectableMarker(schema *extv1.JSONSchemaProps, marker *Marker) error {
+	on, err := strconv.ParseBool(marker.Value)
+	if err != nil {
+		return fmt.Errorf("failed to parse selectable marker value: %w", err)
+	}
+	if !on {
+		return nil
+	}
+	return validateSelectableType(schema)
+}
+
+// validateSelectableType reports whether schema may appear in a CRD
+// selectableFields entry. Kubernetes allows only string, boolean, and integer
+// scalars, which includes enums of those types. Numbers, objects, and arrays
+// are rejected.
+func validateSelectableType(schema *extv1.JSONSchemaProps) error {
+	switch schema.Type {
+	case schemaTypeString, schemaTypeInteger, schemaTypeBoolean:
+		return nil
+	default:
+		got := schema.Type
+		if got == "" {
+			got = "unknown"
+		}
+		return fmt.Errorf("selectable marker is only valid for string, integer, and boolean fields, got type: %s", got)
+	}
 }
 
 func applyMaxItemsMarker(schema *extv1.JSONSchemaProps, marker *Marker) error {

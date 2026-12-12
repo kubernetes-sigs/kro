@@ -18,6 +18,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
+	"strings"
 
 	extv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 
@@ -29,10 +31,19 @@ import (
 type customType struct {
 	Schema   extv1.JSONSchemaProps
 	Required bool
+	// selectablePaths are selectable JSONPaths relative to a value of this type.
+	// An empty string means the value itself is a selectable scalar. Every other
+	// entry starts with ".".
+	selectablePaths []string
 }
 
 type transformer struct {
 	customTypes map[string]customType
+	// path is the field stack of the object currently being built.
+	path []string
+	// selectable are JSONPaths recorded while building. An empty string means
+	// the value itself; every other entry starts with ".".
+	selectable []string
 }
 
 // newTransformer creates a new transformer with the given custom types.
@@ -97,18 +108,26 @@ func (t *transformer) loadCustomTypes(customTypes map[string]any) error {
 
 	for _, name := range order {
 		spec := customTypes[name]
+		start := len(t.selectable)
 		schema, required, err := t.buildCustomTypeSchema(name, spec)
 		if err != nil {
 			return fmt.Errorf("building schema for %s: %w", name, err)
 		}
-		t.customTypes[name] = customType{Schema: *schema, Required: required}
+		rel := append([]string{}, t.selectable[start:]...)
+		t.selectable = t.selectable[:start]
+		t.customTypes[name] = customType{
+			Schema:          *schema,
+			Required:        required,
+			selectablePaths: rel,
+		}
 	}
 
 	return nil
 }
 
 // buildCustomTypeSchema builds a schema for a custom type definition.
-// Returns the schema and whether the type has required=true marker.
+// Returns the schema and whether the type has required=true.
+// Selectable paths are recorded on the transformer.
 // Precondition: spec is string or map[string]interface{} (parseSpec validates this).
 func (t *transformer) buildCustomTypeSchema(name string, spec any) (*extv1.JSONSchemaProps, bool, error) {
 	switch val := spec.(type) {
@@ -119,8 +138,7 @@ func (t *transformer) buildCustomTypeSchema(name string, spec any) (*extv1.JSONS
 		if err != nil {
 			return nil, false, err
 		}
-		required := len(dummyParent.Required) > 0
-		return schema, required, nil
+		return schema, len(dummyParent.Required) > 0, nil
 	default:
 		// Struct type: "MyType": { "field": "string" }
 		schema, err := t.buildSchema(val.(map[string]any))
@@ -140,7 +158,9 @@ func (t *transformer) buildSchema(spec map[string]any) (*extv1.JSONSchemaProps, 
 	childHasDefault := false
 
 	for fieldName, fieldSpec := range spec {
+		t.path = append(t.path, fieldName)
 		fieldSchema, err := t.buildFieldSchema(fieldName, fieldSpec, schema)
+		t.path = t.path[:len(t.path)-1]
 		if err != nil {
 			return nil, fmt.Errorf("field %s: %w", fieldName, err)
 		}
@@ -199,5 +219,139 @@ func (t *transformer) buildFieldFromString(name, fieldValue string, parent *extv
 		return nil, err
 	}
 
+	paths, err := t.fieldSelectable(typ, markers)
+	if err != nil {
+		return nil, err
+	}
+	if err := t.recordFieldSelectable(paths); err != nil {
+		return nil, err
+	}
 	return schema, nil
+}
+
+// fieldSelectable reports selectable paths for a field. An empty string means
+// the field itself. A selectable=false marker on the use site drops that entry
+// but keeps nested paths: the marker is about this field, not the fields inside it.
+func (t *transformer) fieldSelectable(typ types.Type, markers []*Marker) ([]string, error) {
+	on, set, err := selectableMarker(markers)
+	if err != nil {
+		return nil, err
+	}
+	inherited, err := t.typeSelectable(typ)
+	if err != nil {
+		return nil, err
+	}
+	self := false
+	var under []string
+	for _, path := range inherited {
+		if path == "" {
+			self = true
+			continue
+		}
+		under = append(under, path)
+	}
+	if set {
+		self = on
+	}
+	if !self {
+		return under, nil
+	}
+	return append([]string{""}, under...), nil
+}
+
+// recordFieldSelectable appends paths for the field currently on the stack.
+// An empty path means this value itself. A type alias is built with an empty
+// stack, so its paths are stored relative to the type ("" or ".field").
+//
+// CRD selectableFields JSONPaths are dot-separated, and the apiserver rejects
+// bracket notation, so a property name containing ".", "[", or "]" cannot be
+// addressed. Every segment is checked, not only the leaf: a parent named
+// "a.b" with a selectable child would otherwise be emitted as ".a.b.child",
+// which Kubernetes reads as the fields a, b, child.
+func (t *transformer) recordFieldSelectable(paths []string) error {
+	if len(paths) == 0 {
+		return nil
+	}
+	if len(t.path) == 0 {
+		t.selectable = append(t.selectable, paths...)
+		return nil
+	}
+	for _, name := range t.path {
+		if name == "" || strings.ContainsAny(name, ".[]") {
+			return fmt.Errorf("field name %q cannot be used in a selectable field JSONPath", name)
+		}
+	}
+	base := t.joinedPath()
+	for _, path := range paths {
+		if path == "" {
+			t.selectable = append(t.selectable, base)
+			continue
+		}
+		t.selectable = append(t.selectable, base+path)
+	}
+	return nil
+}
+
+func (t *transformer) joinedPath() string {
+	return "." + strings.Join(t.path, ".")
+}
+
+// selectablePaths returns the recorded JSONPaths, sorted and de-duplicated.
+func (t *transformer) selectablePaths() []string {
+	if len(t.selectable) == 0 {
+		return nil
+	}
+	out := slices.Clone(t.selectable)
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// selectableMarker returns the last selectable marker. set is false when the
+// field does not mention the marker.
+func selectableMarker(markers []*Marker) (on, set bool, err error) {
+	for _, marker := range markers {
+		if marker.MarkerType != MarkerTypeSelectable {
+			continue
+		}
+		on, err = strconv.ParseBool(marker.Value)
+		if err != nil {
+			return false, false, fmt.Errorf("failed to parse selectable marker value: %w", err)
+		}
+		set = true
+	}
+	return on, set, nil
+}
+
+// typeSelectable reports selectable paths inherited from typ. An empty string
+// means the value itself. Arrays and maps have no JSONPath Kubernetes will
+// accept for a nested scalar, so any selectable path under one is rejected.
+func (t *transformer) typeSelectable(typ types.Type) ([]string, error) {
+	switch v := typ.(type) {
+	case types.Custom:
+		ct, ok := t.customTypes[string(v)]
+		if !ok {
+			return nil, fmt.Errorf("unknown type: %s", v)
+		}
+		return ct.selectablePaths, nil
+	case types.Slice:
+		paths, err := t.typeSelectable(v.Elem)
+		if err != nil {
+			return nil, err
+		}
+		if len(paths) > 0 {
+			return nil, fmt.Errorf("selectable fields cannot be nested under an array")
+		}
+		return nil, nil
+	case types.Map:
+		paths, err := t.typeSelectable(v.Value)
+		if err != nil {
+			return nil, err
+		}
+		if len(paths) > 0 {
+			return nil, fmt.Errorf("selectable fields cannot be nested under a map")
+		}
+		return nil, nil
+	default:
+		return nil, nil
+	}
 }

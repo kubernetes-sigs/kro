@@ -39,6 +39,7 @@ const (
 	PreserveUnknownFieldsRemoved ChangeType = "PRESERVE_UNKNOWN_FIELDS_REMOVED"
 	TopologyChanged              ChangeType = "TOPOLOGY_CHANGED"
 	UnclassifiedSchemaChange     ChangeType = "UNCLASSIFIED_SCHEMA_CHANGE"
+	SelectableFieldRemoved       ChangeType = "SELECTABLE_FIELD_REMOVED"
 
 	// Breaking - constraint tightened
 	MinimumAdded       ChangeType = "MINIMUM_ADDED"
@@ -63,6 +64,7 @@ const (
 	EnumConstraintRemoved           ChangeType = "ENUM_CONSTRAINT_REMOVED"
 	PatternRemoved                  ChangeType = "PATTERN_REMOVED"
 	AdditionalPrinterColumnsChanged ChangeType = "ADDITIONAL_PRINTER_COLUMNS_CHANGED"
+	SelectableFieldsChanged         ChangeType = "SELECTABLE_FIELDS_CHANGED"
 	NullableAdded                   ChangeType = "NULLABLE_ADDED"
 	FormatRemoved                   ChangeType = "FORMAT_REMOVED"
 	PreserveUnknownFieldsAdded      ChangeType = "PRESERVE_UNKNOWN_FIELDS_ADDED"
@@ -231,6 +233,10 @@ func (c Change) Description() string {
 		return fmt.Sprintf("Default value was changed from %s to %s", c.OldValue, c.NewValue)
 	case AdditionalPrinterColumnsChanged:
 		return "Additional printer columns were changed"
+	case SelectableFieldsChanged:
+		return "Selectable fields were changed"
+	case SelectableFieldRemoved:
+		return fmt.Sprintf("Selectable field %s was removed", c.OldValue)
 	default:
 		return c.constraintDescription()
 	}

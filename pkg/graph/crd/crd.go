@@ -26,10 +26,22 @@ import (
 	"github.com/kubernetes-sigs/kro/pkg/simpleschema"
 )
 
+// maxSelectableFields is Kubernetes's apiextensions validation limit
+// (MaxSelectableFields) on spec.versions[].selectableFields.
+const maxSelectableFields = 8
+
+// maxUserConfiguredSelectableFields is how many selectable fields an RGD author
+// may mark. Two of the eight Kubernetes slots stay reserved so kro can later
+// mark status.state (and one more field) selectable without breaking schemas
+// that already use the limit.
+const maxUserConfiguredSelectableFields = maxSelectableFields - 2
+
 // SynthesizeCRD generates a CustomResourceDefinition for a given API version and kind
 // with the provided spec and status schemas.
 // scope must be either extv1.NamespaceScoped or extv1.ClusterScoped; defaults to NamespaceScoped.
-func SynthesizeCRD(group, apiVersion, kind string, spec, status extv1.JSONSchemaProps, statusFieldsOverride bool, scope extv1.ResourceScope, rgSchema *v1alpha1.Schema) (*extv1.CustomResourceDefinition, error) {
+// selectablePaths are JSONPaths relative to spec (".environment", ".placement.zone")
+// for fields marked selectable=true. They are written to the version's selectableFields.
+func SynthesizeCRD(group, apiVersion, kind string, spec, status extv1.JSONSchemaProps, statusFieldsOverride bool, scope extv1.ResourceScope, rgSchema *v1alpha1.Schema, selectablePaths []string) (*extv1.CustomResourceDefinition, error) {
 	var nameSchema *extv1.JSONSchemaProps
 	if rgSchema != nil && rgSchema.Metadata != nil && rgSchema.Metadata.Validation.Name != "" {
 		var err error
@@ -46,10 +58,14 @@ func SynthesizeCRD(group, apiVersion, kind string, spec, status extv1.JSONSchema
 		}
 		schema.Properties["spec"] = specSchema
 	}
-	return newCRD(group, apiVersion, kind, schema, scope, rgSchema), nil
+	selectable, err := specSelectableFields(selectablePaths)
+	if err != nil {
+		return nil, err
+	}
+	return newCRD(group, apiVersion, kind, schema, scope, rgSchema, selectable), nil
 }
 
-func newCRD(group, apiVersion, kind string, schema *extv1.JSONSchemaProps, scope extv1.ResourceScope, rgSchema *v1alpha1.Schema) *extv1.CustomResourceDefinition {
+func newCRD(group, apiVersion, kind string, schema *extv1.JSONSchemaProps, scope extv1.ResourceScope, rgSchema *v1alpha1.Schema, selectable []extv1.SelectableField) *extv1.CustomResourceDefinition {
 	if scope == "" {
 		scope = extv1.NamespaceScoped
 	}
@@ -99,6 +115,7 @@ func newCRD(group, apiVersion, kind string, schema *extv1.JSONSchemaProps, scope
 						Status: &extv1.CustomResourceSubresourceStatus{},
 					},
 					AdditionalPrinterColumns: newCRDAdditionalPrinterColumns(rgSchema.AdditionalPrinterColumns),
+					SelectableFields:         selectable,
 				},
 			},
 		},
@@ -140,6 +157,23 @@ func newCRDSchema(spec, status extv1.JSONSchemaProps, statusFieldsOverride bool,
 			"status":   status,
 		},
 	}
+}
+
+// specSelectableFields prefixes spec-relative JSONPaths (".environment") into
+// CRD selectable fields (".spec.environment"). An empty input returns nil so a
+// generated CRD is unchanged when no field is marked selectable.
+func specSelectableFields(paths []string) ([]extv1.SelectableField, error) {
+	if len(paths) > maxUserConfiguredSelectableFields {
+		return nil, fmt.Errorf("at most %d selectable fields are allowed, found %d", maxUserConfiguredSelectableFields, len(paths))
+	}
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	fields := make([]extv1.SelectableField, len(paths))
+	for i, p := range paths {
+		fields[i] = extv1.SelectableField{JSONPath: ".spec" + p}
+	}
+	return fields, nil
 }
 
 func newCRDAdditionalPrinterColumns(additionalPrinterColumns []extv1.CustomResourceColumnDefinition) []extv1.CustomResourceColumnDefinition {

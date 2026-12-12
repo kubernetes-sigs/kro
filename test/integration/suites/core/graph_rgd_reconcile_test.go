@@ -202,6 +202,7 @@ func ensureTestInstanceCRD(t environment.TestingT, env *environment.Environment,
 		false,
 		scope,
 		rgd.Spec.Schema,
+		nil,
 	)
 	if err != nil {
 		t.Fatalf("synthesize instance crd: %v", err)

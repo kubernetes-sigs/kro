@@ -190,7 +190,7 @@ func TestSynthesizeCRD(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			crd, err := SynthesizeCRD(tt.group, tt.apiVersion, tt.kind, tt.spec, tt.status, tt.statusFieldsOverride, tt.scope, tt.schema)
+			crd, err := SynthesizeCRD(tt.group, tt.apiVersion, tt.kind, tt.spec, tt.status, tt.statusFieldsOverride, tt.scope, tt.schema, nil)
 			require.NoError(t, err)
 
 			assert.Equal(t, tt.expectedName, crd.Name)
@@ -250,7 +250,7 @@ func TestSynthesizeCRDNameValidation(t *testing.T) {
 			withoutValidation, err := SynthesizeCRD(
 				"example.com", "v1", "Widget",
 				extv1.JSONSchemaProps{Type: "object"}, extv1.JSONSchemaProps{Type: "object"},
-				false, extv1.NamespaceScoped, tt.schema,
+				false, extv1.NamespaceScoped, tt.schema, nil,
 			)
 			require.NoError(t, err)
 			metadataSchema := withoutValidation.Spec.Versions[0].Schema.OpenAPIV3Schema.Properties["metadata"]
@@ -268,7 +268,7 @@ func TestSynthesizeCRDNameValidation(t *testing.T) {
 	withValidation, err := SynthesizeCRD(
 		"example.com", "v1", "Widget",
 		extv1.JSONSchemaProps{Type: "object"}, extv1.JSONSchemaProps{Type: "object"},
-		false, extv1.ClusterScoped, validatedSchema,
+		false, extv1.ClusterScoped, validatedSchema, nil,
 	)
 	require.NoError(t, err)
 	metadataSchema := withValidation.Spec.Versions[0].Schema.OpenAPIV3Schema.Properties["metadata"]
@@ -285,7 +285,7 @@ func TestSynthesizeCRDNameValidation(t *testing.T) {
 	_, err = SynthesizeCRD(
 		"example.com", "v1", "Widget",
 		extv1.JSONSchemaProps{Type: "object"}, extv1.JSONSchemaProps{Type: "object"},
-		false, extv1.NamespaceScoped, validatedSchema,
+		false, extv1.NamespaceScoped, validatedSchema, nil,
 	)
 	require.ErrorContains(t, err, "invalid metadata.validation.name")
 }
@@ -301,7 +301,7 @@ func TestSynthesizeCRDSpecValidation(t *testing.T) {
 		return SynthesizeCRD(
 			"example.com", "v1", "Widget",
 			spec, extv1.JSONSchemaProps{Type: "object"},
-			false, extv1.NamespaceScoped, rgSchema,
+			false, extv1.NamespaceScoped, rgSchema, nil,
 		)
 	}
 
@@ -341,6 +341,7 @@ func TestSynthesizeCRDSpecValidation(t *testing.T) {
 			spec, extv1.JSONSchemaProps{Type: "object"},
 			false, extv1.NamespaceScoped,
 			&v1alpha1.Schema{Validation: v1alpha1.SchemaValidation{Spec: "required=true"}},
+			nil,
 		)
 		require.NoError(t, err)
 		root := crd.Spec.Versions[0].Schema.OpenAPIV3Schema
@@ -518,7 +519,7 @@ func TestNewCRD(t *testing.T) {
 				AdditionalPrinterColumns: tt.printerColumns,
 				ShortNames:               tt.shortNames,
 				Categories:               tt.categories,
-			})
+			}, nil)
 
 			assert.Equal(t, tt.expectedName, crd.Name)
 			assert.Equal(t, tt.group, crd.Spec.Group)
@@ -535,6 +536,7 @@ func TestNewCRD(t *testing.T) {
 			assert.Equal(t, tt.apiVersion, crd.Spec.Versions[0].Name)
 			assert.Equal(t, schema, crd.Spec.Versions[0].Schema.OpenAPIV3Schema)
 			assert.Equal(t, tt.expectedPrinterColumns, crd.Spec.Versions[0].AdditionalPrinterColumns)
+			assert.Nil(t, crd.Spec.Versions[0].SelectableFields)
 
 			assert.Nil(t, crd.OwnerReferences)
 		})
@@ -614,4 +616,44 @@ func TestNewCRDSchema(t *testing.T) {
 
 		})
 	}
+}
+
+func TestSynthesizeCRDSelectableFields(t *testing.T) {
+	spec := extv1.JSONSchemaProps{Type: "object"}
+	status := extv1.JSONSchemaProps{Type: "object"}
+	synthesize := func(t *testing.T, paths []string) (*extv1.CustomResourceDefinition, error) {
+		t.Helper()
+		return SynthesizeCRD(
+			"example.com", "v1alpha1", "Application",
+			spec, status, false, extv1.NamespaceScoped, &v1alpha1.Schema{},
+			paths,
+		)
+	}
+
+	t.Run("spec paths are prefixed", func(t *testing.T) {
+		got, err := synthesize(t, []string{".region", ".environment", ".placement.zone"})
+		require.NoError(t, err)
+		assert.Equal(t, []extv1.SelectableField{
+			{JSONPath: ".spec.region"},
+			{JSONPath: ".spec.environment"},
+			{JSONPath: ".spec.placement.zone"},
+		}, got.Spec.Versions[0].SelectableFields)
+	})
+
+	t.Run("no paths leaves selectableFields unset", func(t *testing.T) {
+		got, err := synthesize(t, nil)
+		require.NoError(t, err)
+		assert.Nil(t, got.Spec.Versions[0].SelectableFields)
+	})
+
+	t.Run("six paths are accepted", func(t *testing.T) {
+		got, err := synthesize(t, []string{".a", ".b", ".c", ".d", ".e", ".f"})
+		require.NoError(t, err)
+		require.Len(t, got.Spec.Versions[0].SelectableFields, 6)
+	})
+
+	t.Run("more than six paths is rejected", func(t *testing.T) {
+		_, err := synthesize(t, []string{".a", ".b", ".c", ".d", ".e", ".f", ".g"})
+		require.ErrorContains(t, err, "at most 6 selectable fields are allowed, found 7")
+	})
 }

@@ -130,6 +130,41 @@ var _ = Describe("Validation", func() {
 		})
 	})
 
+	Context("Default and enum markers", func() {
+		It("should create the CRD when values are not written as JSON", func(ctx SpecContext) {
+			rgd := generator.NewResourceGraphDefinition("test-normalized-defaults",
+				generator.WithSchema("NormalizedDefaults", "v1alpha1", map[string]any{
+					"enabled":  "boolean | default=True",
+					"replicas": `integer | default=05 enum="05,+6"`,
+					"ratio":    "float | default=.5",
+				}, nil),
+			)
+			Expect(env.Client.Create(ctx, rgd)).To(Succeed())
+			DeferCleanup(func(ctx SpecContext) {
+				Expect(env.Client.Delete(ctx, rgd)).To(Succeed())
+			})
+
+			Eventually(func(g Gomega, ctx SpecContext) {
+				g.Expect(env.Client.Get(ctx, types.NamespacedName{Name: rgd.Name}, rgd)).To(Succeed())
+				g.Expect(rgd.Status.State).To(Equal(krov1alpha1.ResourceGraphDefinitionStateActive))
+			}, 30*time.Second, 250*time.Millisecond).WithContext(ctx).Should(Succeed())
+
+			instance := &unstructured.Unstructured{Object: map[string]any{
+				"apiVersion": "kro.run/v1alpha1",
+				"kind":       "NormalizedDefaults",
+				"metadata":   map[string]any{"name": "defaults", "namespace": namespace},
+				"spec":       map[string]any{},
+			}}
+			Expect(env.Client.Create(ctx, instance)).To(Succeed())
+			Expect(instance.Object["spec"]).To(Equal(map[string]any{
+				"enabled":  true,
+				"replicas": int64(5),
+				"ratio":    0.5,
+			}))
+			Expect(env.Client.Delete(ctx, instance)).To(Succeed())
+		})
+	})
+
 	Context("Field validation marker", func() {
 		It("should report the failed rule when an instance violates it", func(ctx SpecContext) {
 			rgd := generator.NewResourceGraphDefinition("test-validation-message",

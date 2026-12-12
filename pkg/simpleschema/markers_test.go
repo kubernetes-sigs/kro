@@ -125,7 +125,80 @@ func TestApplyMarkers(t *testing.T) {
 			markers:    "default=[1.0, 2]",
 			want:       &extv1.JSONSchemaProps{Type: "array", Default: &extv1.JSON{Raw: []byte("[1,2]")}},
 		},
+		// Defaults that Go parses but JSON does not accept are normalized
+		{
+			name:       "capitalized boolean default",
+			schemaType: "boolean",
+			markers:    "default=True",
+			want:       &extv1.JSONSchemaProps{Type: "boolean", Default: &extv1.JSON{Raw: []byte("true")}},
+		},
+		{
+			name:       "short boolean default",
+			schemaType: "boolean",
+			markers:    "default=f",
+			want:       &extv1.JSONSchemaProps{Type: "boolean", Default: &extv1.JSON{Raw: []byte("false")}},
+		},
+		{
+			name:       "numeric boolean default",
+			schemaType: "boolean",
+			markers:    "default=1",
+			want:       &extv1.JSONSchemaProps{Type: "boolean", Default: &extv1.JSON{Raw: []byte("true")}},
+		},
+		{
+			name:       "integer default with plus sign",
+			schemaType: "integer",
+			markers:    "default=+5",
+			want:       &extv1.JSONSchemaProps{Type: "integer", Default: &extv1.JSON{Raw: []byte("5")}},
+		},
+		{
+			name:       "integer default with leading zero",
+			schemaType: "integer",
+			markers:    "default=05",
+			want:       &extv1.JSONSchemaProps{Type: "integer", Default: &extv1.JSON{Raw: []byte("5")}},
+		},
+		{
+			name:       "number default without leading digit",
+			schemaType: "number",
+			markers:    "default=.5",
+			want:       &extv1.JSONSchemaProps{Type: "number", Default: &extv1.JSON{Raw: []byte("0.5")}},
+		},
+		{
+			name:       "number default without trailing digit",
+			schemaType: "number",
+			markers:    "default=5.",
+			want:       &extv1.JSONSchemaProps{Type: "number", Default: &extv1.JSON{Raw: []byte("5")}},
+		},
+		{
+			name:       "hexadecimal number default",
+			schemaType: "number",
+			markers:    "default=0x1p4",
+			want:       &extv1.JSONSchemaProps{Type: "number", Default: &extv1.JSON{Raw: []byte("16")}},
+		},
+		{
+			name:       "number default above 2^53",
+			schemaType: "number",
+			markers:    "default=9007199254740993",
+			want:       &extv1.JSONSchemaProps{Type: "number", Default: &extv1.JSON{Raw: []byte("9007199254740993")}},
+		},
 		// Invalid default values should error
+		{
+			name:       "infinite number default",
+			schemaType: "number",
+			markers:    "default=Inf",
+			wantErr:    true,
+		},
+		{
+			name:       "negative infinite number default",
+			schemaType: "number",
+			markers:    "default=-Inf",
+			wantErr:    true,
+		},
+		{
+			name:       "NaN number default",
+			schemaType: "number",
+			markers:    "default=NaN",
+			wantErr:    true,
+		},
 		{
 			name:       "integer with string default",
 			schemaType: "integer",
@@ -260,6 +333,18 @@ func TestApplyMarkers(t *testing.T) {
 					{Raw: []byte("1")},
 					{Raw: []byte("2")},
 					{Raw: []byte("3")},
+				},
+			},
+		},
+		{
+			name:       "integer enum is normalized",
+			schemaType: "integer",
+			markers:    `enum="05,+6"`,
+			want: &extv1.JSONSchemaProps{
+				Type: "integer",
+				Enum: []extv1.JSON{
+					{Raw: []byte("5")},
+					{Raw: []byte("6")},
 				},
 			},
 		},

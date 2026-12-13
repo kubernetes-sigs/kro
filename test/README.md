@@ -100,3 +100,74 @@ should:
    conflicting resources and verify that kro handles the conflicts correctly
 6. Integration with other controllers: Deploy other controllers that interact
    with kro resources and verify that they work correctly together
+
+## Benchmarks
+
+`make bench-compare` runs every Go benchmark on `BENCH_BASE` (default `main`)
+and on the working tree, in alternating rounds on the same machine, and prints
+the `benchstat` comparison. Its last lines are a digest: what changed for the
+instances, for the Graphs and in `./pkg`. The raw output is kept in `_artifacts/bench`.
+
+The multiple, alternating rounds assure a stable diff.
+
+The benchmarks are the `Benchmark*` functions in `./pkg` and the lifecycles in
+`integration/suites/perf`. A lifecycle runs the controllers against envtest on
+500 objects that each manage the same objects. Nine resources of four kinds, with
+a collection, `includeWhen`, `readyWhen` and a value.
+
+- `BenchmarkInstances`: instances spread over 50 `ResourceGraphDefinition`s.
+- `BenchmarkGraphs`: `Graph` objects.
+
+The phases are `create`, `update`, `rollout` of a changed
+`ResourceGraphDefinition` (`BenchmarkInstances` only) and `delete`. Each phase
+reports the seconds until _every_ object is done. The following metrics are reported by the benchmark:
+
+| Metric                     | Meaning                                                                                 |
+|----------------------------|-----------------------------------------------------------------------------------------|
+| `rgd-create-sec/op`        | seconds until the 50 `ResourceGraphDefinition`s were active (`BenchmarkInstances` only) |
+| `tail-sec/op`              | seconds the controller kept reconciling after the objects settled                       |
+| `reconciles/<object>`      | reconciles per object over the whole lifecycle                                          |
+| `sec/reconcile`            | mean duration of one reconcile                                                          |
+| `reconcile-errors/op`      | reconcile errors                                                                        |
+| `cel-sec/op`               | seconds spent evaluating CEL expressions                                                |
+| `requests/<object>`        | API requests per object                                                                 |
+| `cpu-sec/op`               | CPU seconds                                                                             |
+| `heap-bytes/<object>`      | live heap per object, once all are created                                              |
+
+`<object>` is `instance` or `graph`. The last three rows are process wide (including the benchmark process).
+
+`BENCH_BASE` and the working tree both run the lifecycle benchmarks of the
+working tree, so that they do the same work.
+
+`benchstat` reports a difference when it is 95% sure of it. So about 1 row in
+20 shows one by chance, even between two runs of the same code. A few %s off has no meaning.
+
+On a pull request, `/test presubmits-perf` runs the same comparison in Prow.
+The job is optional and only runs on that command and does _not_ block.
+
+```mermaid
+flowchart TD
+    A["/test presubmits-perf<br/>(comment on a PR)"] --> B["Prow job presubmits-perf<br/>(test-infra, optional, on demand)"]
+    B --> C["scripts/ci/presubmits/perf"]
+    C --> D["make bench-compare<br/>BENCH_BASE=PULL_BASE_SHA"]
+    L["local: make bench-compare"] --> D
+    D --> E["scripts/hack/bench-compare.sh"]
+
+    E --> F["base: git worktree of BENCH_BASE<br/>+ lifecycle benchmark copied from head"]
+    E --> G["head: working tree"]
+
+    F --> H["6 alternating rounds<br/>go test -bench . ./pkg/... ./test/integration/suites/perf/"]
+    G --> H
+
+    H --> I["Benchmarks in pkg<br/>(single functions)"]
+    H --> J["Lifecycles: BenchmarkInstances, BenchmarkGraphs<br/>envtest + kro controllers in-process<br/>500 objects: create, update, rollout, delete"]
+
+    I --> K["base.txt / head.txt"]
+    J --> K
+    K --> M["benchstat"]
+    M --> N["benchstat.txt<br/>(full table)"]
+    N --> O["awk digest"]
+    O --> P["summary.txt<br/>Instances / Graphs / Benchmarks in pkg"]
+    N --> Q["ARTIFACTS/bench<br/>(uploaded by Prow)"]
+    P --> Q
+```

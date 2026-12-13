@@ -249,6 +249,7 @@ CONTROLLER_GEN ?= $(LOCALBIN)/controller-gen
 ENVTEST ?= $(LOCALBIN)/setup-envtest
 CHAINSAW ?= $(LOCALBIN)/chainsaw
 CRD_REF_DOCS ?= $(LOCALBIN)/crd-ref-docs
+BENCHSTAT ?= $(LOCALBIN)/benchstat
 
 ## Tool Versions
 KO_VERSION ?= v0.19.1
@@ -258,6 +259,8 @@ SETUP_ENVTEST_VERSION ?= v0.24.1
 CHAINSAW_VERSION ?= v0.2.15
 # When bumping CRD_REF_DOCS_VERSION, re-check scripts/hack/crd-ref-docs/templates.patch still applies to the upstream templates.
 CRD_REF_DOCS_VERSION ?= v0.3.0
+# golang.org/x/perf has no releases.
+BENCHSTAT_VERSION ?= v0.0.0-20261209194708-331cfee220ce
 
 .PHONY: chainsaw
 chainsaw: $(CHAINSAW) ## Download chainsaw locally if necessary. If wrong version is installed, it will be removed before downloading.
@@ -304,6 +307,11 @@ $(CRD_REF_DOCS): $(LOCALBIN)
 envtest: $(ENVTEST) ## Download envtest-setup locally if necessary.
 $(ENVTEST): $(LOCALBIN)
 	test -s $(LOCALBIN)/setup-envtest || GOBIN=$(LOCALBIN) $(GOPREFIX) go install sigs.k8s.io/controller-runtime/tools/setup-envtest@$(SETUP_ENVTEST_VERSION)
+
+.PHONY: benchstat
+benchstat: $(BENCHSTAT) ## Download benchstat locally if necessary.
+$(BENCHSTAT): $(LOCALBIN)
+	test -s $(LOCALBIN)/benchstat || GOBIN=$(LOCALBIN) go install golang.org/x/perf/cmd/benchstat@$(BENCHSTAT_VERSION)
 
 .PHONY: build-image
 build-image: ko ## Build kro controller image.
@@ -495,3 +503,15 @@ upgrade-kro: ko ## Build current kro and upgrade the running deployment (no clus
 		--set config.resourceGraphDefinitionConcurrentReconciles=10 \
 		--set config.dynamicControllerConcurrentReconciles=10 | $(WITH_GOFLAGS) $(KO) apply -f -
 	kubectl wait --for=condition=available --timeout=3m deployment/kro -n kro-system
+
+##@ Benchmarks
+
+BENCH_BASE ?= main
+# benchstat needs 6 runs for its 95% confidence interval.
+BENCH_COUNT ?= 6
+
+.PHONY: bench-compare
+bench-compare: envtest benchstat ## Compare the benchmarks of the working tree with those of BENCH_BASE.
+	KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_VERSION) --bin-dir $(LOCALBIN) -p path)" \
+	BENCH_BASE=$(BENCH_BASE) BENCH_COUNT=$(BENCH_COUNT) BENCHSTAT=$(BENCHSTAT) \
+		scripts/hack/bench-compare.sh

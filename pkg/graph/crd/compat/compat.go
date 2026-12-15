@@ -16,7 +16,9 @@ package compat
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
+	"strings"
 
 	v1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
@@ -146,4 +148,37 @@ func CompareAcrossVersions(from, to v1.CustomResourceDefinitionVersion, options 
 		return nil, fmt.Errorf("version %s has no schema", to.Name)
 	}
 	return Compare(from.Schema.OpenAPIV3Schema, to.Schema.OpenAPIV3Schema, options...), nil
+}
+
+func compareSelectableFields(report *Report, oldFields, newFields []v1.SelectableField) {
+	oldPaths := selectableFieldPaths(oldFields)
+	newPaths := selectableFieldPaths(newFields)
+
+	var removed, added []string
+	for path := range oldPaths {
+		if _, ok := newPaths[path]; !ok {
+			removed = append(removed, path)
+		}
+	}
+	for path := range newPaths {
+		if _, ok := oldPaths[path]; !ok {
+			added = append(added, path)
+		}
+	}
+	slices.Sort(removed)
+	for _, path := range removed {
+		report.AddBreakingChange("version.selectableFields", SelectableFieldRemoved, path, "")
+	}
+	if len(added) > 0 {
+		slices.Sort(added)
+		report.AddNonBreakingChange("version.selectableFields", SelectableFieldsChanged, "", strings.Join(added, ", "))
+	}
+}
+
+func selectableFieldPaths(fields []v1.SelectableField) map[string]struct{} {
+	paths := make(map[string]struct{}, len(fields))
+	for _, field := range fields {
+		paths[field.JSONPath] = struct{}{}
+	}
+	return paths
 }

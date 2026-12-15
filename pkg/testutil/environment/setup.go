@@ -87,6 +87,11 @@ type ControllerConfig struct {
 	// StorageVersionMigration before migrating stored objects itself.
 	StorageMigrationTimeout time.Duration
 	LogWriter               io.Writer
+	// WatchUser, when set, runs the watch managers (dynamic controller and
+	// Graph router) as this impersonated user while everything else keeps the
+	// admin identity. The envtest apiserver enforces RBAC, so a test can deny
+	// and later grant list/watch per GVR to observe blocked-watch behavior.
+	WatchUser string
 }
 
 // init installs a no-op apiserver warning handler for every client-go client
@@ -354,7 +359,7 @@ func (e *Environment) setupController() error {
 			RateLimit:       10,
 			BurstLimit:      100,
 		},
-		e.ClientSet.Metadata(), e.ClientSet.Dynamic(), e.ClientSet.RESTMapper())
+		watchMeta, e.ClientSet.Dynamic(), e.ClientSet.RESTMapper())
 
 	graphRevisionRegistry := revisions.NewRegistry()
 	rgReconciler := ctrlresourcegraphdefinition.NewResourceGraphDefinitionReconciler(

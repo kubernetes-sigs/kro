@@ -91,6 +91,9 @@ func newCRD(group, apiVersion, kind string, schema *extv1.JSONSchemaProps, scope
 		}
 	}
 
+	hub := newCRDVersion(apiVersion, schema, rgSchema, true)
+	hub.SelectableFields = selectable
+
 	return &extv1.CustomResourceDefinition{
 		ObjectMeta: objectMeta,
 		Spec: extv1.CustomResourceDefinitionSpec{
@@ -105,7 +108,7 @@ func newCRD(group, apiVersion, kind string, schema *extv1.JSONSchemaProps, scope
 			},
 			Scope: scope,
 			Versions: []extv1.CustomResourceDefinitionVersion{
-				newCRDVersion(apiVersion, schema, rgSchema, true),
+				hub,
 			},
 		},
 	}

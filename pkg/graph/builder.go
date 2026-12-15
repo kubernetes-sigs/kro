@@ -215,7 +215,7 @@ func synthesizeInstanceCRD(rgd *v1alpha1.ResourceGraphDefinition) (*extv1.Custom
 	if err := validatePreviousVersions(rgd.Spec.Schema); err != nil {
 		return nil, nil, "", err
 	}
-	instanceSpecSchema, err := buildInstanceSpecSchema(rgd.Spec.Schema)
+	instanceSpecSchema, selectable, err := buildInstanceSpecSchema(rgd.Spec.Schema)
 	if err != nil {
 		return nil, nil, "", err
 	}
@@ -321,13 +321,13 @@ func containsCELExpression(raw []byte) bool {
 // synthesized CRD, in declaration order, right after the hub version.
 func appendPreviousVersions(instanceCRD *extv1.CustomResourceDefinition, rgSchema *v1alpha1.Schema) error {
 	for _, previous := range rgSchema.PreviousVersions {
-		specSchema, err := buildSpecSchema(previous.Spec.Raw, previous.Types.Raw)
+		specSchema, _, err := buildSpecSchema(previous.Spec.Raw, previous.Types.Raw)
 		if err != nil {
 			return fmt.Errorf("schema.previousVersions[%s].spec: %w", previous.APIVersion, err)
 		}
 		var statusSchema *extv1.JSONSchemaProps
 		if len(previous.Status.Raw) > 0 {
-			statusSchema, err = buildSpecSchema(previous.Status.Raw, previous.Types.Raw)
+			statusSchema, _, err = buildSpecSchema(previous.Status.Raw, previous.Types.Raw)
 			if err != nil {
 				return fmt.Errorf("schema.previousVersions[%s].status: %w", previous.APIVersion, err)
 			}
@@ -944,14 +944,14 @@ func BuildInstanceSpecSchema(rgSchema *v1alpha1.Schema) (*extv1.JSONSchemaProps,
 // buildInstanceSpecSchema builds the instance spec schema that will be
 // used to generate the CRD for the instance resource. The instance spec
 // schema is expected to be defined using the "SimpleSchema" format.
-func buildInstanceSpecSchema(rgSchema *v1alpha1.Schema) (*extv1.JSONSchemaProps, error) {
+func buildInstanceSpecSchema(rgSchema *v1alpha1.Schema) (*extv1.JSONSchemaProps, []string, error) {
 	return buildSpecSchema(rgSchema.Spec.Raw, rgSchema.Types.Raw)
 }
 
 // buildSpecSchema converts one SimpleSchema document and its custom type
 // definitions into OpenAPI. Previous schema versions reuse it with their own
 // types, which are independent of the hub's.
-func buildSpecSchema(specRaw, typesRaw []byte) (*extv1.JSONSchemaProps, error) {
+func buildSpecSchema(specRaw, typesRaw []byte) (*extv1.JSONSchemaProps, []string, error) {
 	// We need to unmarshal the instance schema to a map[string]interface{} to
 	// make it easier to work with.
 	instanceSpec := map[string]any{}

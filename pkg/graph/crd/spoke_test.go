@@ -44,6 +44,7 @@ func hubCRD(t *testing.T, apiVersion string) *extv1.CustomResourceDefinition {
 		false,
 		extv1.NamespaceScoped,
 		&v1alpha1.Schema{},
+		nil,
 	)
 	require.NoError(t, err)
 	return crd
@@ -211,7 +212,7 @@ func TestAppendSpokeVersionCarriesTheNameValidationOfTheHub(t *testing.T) {
 	rgSchema := &v1alpha1.Schema{
 		Metadata: &v1alpha1.CRDMetadata{Validation: v1alpha1.MetadataValidation{Name: "maxLength=30"}},
 	}
-	crd, err := SynthesizeCRD("kro.run", "v1beta1", "Widget", objectSchema("name"), extv1.JSONSchemaProps{}, false, extv1.NamespaceScoped, rgSchema)
+	crd, err := SynthesizeCRD("kro.run", "v1beta1", "Widget", objectSchema("name"), extv1.JSONSchemaProps{}, false, extv1.NamespaceScoped, rgSchema, nil)
 	require.NoError(t, err)
 	require.NoError(t, AppendSpokeVersion(crd, v1alpha1.PreviousSchemaVersion{APIVersion: "v1alpha1"}, objectSchema("name"), nil, rgSchema))
 

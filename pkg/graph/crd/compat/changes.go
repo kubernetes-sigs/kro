@@ -179,6 +179,8 @@ func lastPathComponent(path string) string {
 }
 
 // Description generates a human-readable description based on the change type
+//
+//nolint:gocyclo // switch on ChangeType.
 func (c Change) Description() string {
 	propName := lastPathComponent(c.Path)
 
@@ -240,6 +242,10 @@ func (c Change) Description() string {
 		return "Additional printer columns were changed"
 	case VersionMetadataChanged:
 		return c.versionMetadataDescription(propName)
+	case SelectableFieldsChanged:
+		return "Selectable fields were changed"
+	case SelectableFieldRemoved:
+		return fmt.Sprintf("Selectable field %s was removed", c.OldValue)
 	default:
 		return c.constraintDescription()
 	}

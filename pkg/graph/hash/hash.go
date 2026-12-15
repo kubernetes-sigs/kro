@@ -123,10 +123,6 @@ func normalizeSpec(spec v1alpha1.ResourceGraphDefinitionSpec) (v1alpha1.Resource
 			if err != nil {
 				return v1alpha1.ResourceGraphDefinitionSpec{}, fmt.Errorf("normalize schema.previousVersions[%d].types: %w", i, err)
 			}
-			version.Status, err = normalizeRawExtension(version.Status)
-			if err != nil {
-				return v1alpha1.ResourceGraphDefinitionSpec{}, fmt.Errorf("normalize schema.previousVersions[%d].status: %w", i, err)
-			}
 		}
 	}
 

@@ -426,18 +426,11 @@ spec:
                                     same grammar as schema.spec.
                                   type: object
                                   x-kubernetes-preserve-unknown-fields: true
-                                status:
-                                  description: |-
-                                    Status declares this version's instance status fields in SimpleSchema
-                                    syntax — type declarations, not the CEL expressions schema.status uses.
-                                    Omit it to reuse the status schema inferred for the hub version.
-                                  type: object
-                                  x-kubernetes-preserve-unknown-fields: true
                                 types:
                                   description: |-
                                     Types holds the custom type definitions referenced by this version's
-                                    Spec and Status. Previous versions carry their own types because the
-                                    hub's types evolve with the hub schema.
+                                    Spec. Previous versions carry their own types because the hub's types
+                                    evolve with the hub schema.
                                   type: object
                                   x-kubernetes-preserve-unknown-fields: true
                               required:

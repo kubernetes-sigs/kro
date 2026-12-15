@@ -465,8 +465,7 @@ _Appears in:_
 | `deprecated` _boolean_ | Deprecated marks this version deprecated. kubectl warns on every request<br />to a deprecated version. |  | Optional: {} <br /> |
 | `deprecationWarning` _string_ | DeprecationWarning replaces the default deprecation warning. Ignored<br />unless Deprecated is set. |  | MaxLength: 256 <br />Optional: {} <br /> |
 | `spec` _[RawExtension](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#rawextension-runtime-pkg)_ | Spec is this version's instance spec in SimpleSchema syntax, with the<br />same grammar as schema.spec. |  |  |
-| `types` _[RawExtension](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#rawextension-runtime-pkg)_ | Types holds the custom type definitions referenced by this version's<br />Spec and Status. Previous versions carry their own types because the<br />hub's types evolve with the hub schema. |  |  |
-| `status` _[RawExtension](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#rawextension-runtime-pkg)_ | Status declares this version's instance status fields in SimpleSchema<br />syntax — type declarations, not the CEL expressions schema.status uses.<br />Omit it to reuse the status schema inferred for the hub version. |  |  |
+| `types` _[RawExtension](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#rawextension-runtime-pkg)_ | Types holds the custom type definitions referenced by this version's<br />Spec. Previous versions carry their own types because the hub's types<br />evolve with the hub schema. |  |  |
 
 
 #### Resource

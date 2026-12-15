@@ -254,14 +254,9 @@ type PreviousSchemaVersion struct {
 	Spec runtime.RawExtension `json:"spec,omitempty"`
 
 	// Types holds the custom type definitions referenced by this version's
-	// Spec and Status. Previous versions carry their own types because the
-	// hub's types evolve with the hub schema.
+	// Spec. Previous versions carry their own types because the hub's types
+	// evolve with the hub schema.
 	Types runtime.RawExtension `json:"types,omitempty"`
-
-	// Status declares this version's instance status fields in SimpleSchema
-	// syntax — type declarations, not the CEL expressions schema.status uses.
-	// Omit it to reuse the status schema inferred for the hub version.
-	Status runtime.RawExtension `json:"status,omitempty"`
 }
 
 // CRDMetadata configures instance metadata validation and metadata applied to the generated CRD.

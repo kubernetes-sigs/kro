@@ -51,15 +51,11 @@ func versionedRGD(apiVersion string, status map[string]any, previous ...krov1alp
 	return rgd
 }
 
-func previousVersion(apiVersion string, spec string, status string) krov1alpha1.PreviousSchemaVersion {
-	previous := krov1alpha1.PreviousSchemaVersion{
+func previousVersion(apiVersion string, spec string) krov1alpha1.PreviousSchemaVersion {
+	return krov1alpha1.PreviousSchemaVersion{
 		APIVersion: apiVersion,
 		Spec:       runtime.RawExtension{Raw: []byte(spec)},
 	}
-	if status != "" {
-		previous.Status = runtime.RawExtension{Raw: []byte(status)}
-	}
-	return previous
 }
 
 func TestGraphBuilderPreviousVersions(t *testing.T) {
@@ -74,56 +70,34 @@ func TestGraphBuilderPreviousVersions(t *testing.T) {
 	}{
 		{
 			name:   "previous versions require the feature gate",
-			rgd:    versionedRGD("v1beta1", nil, previousVersion("v1alpha1", specRaw, "")),
+			rgd:    versionedRGD("v1beta1", nil, previousVersion("v1alpha1", specRaw)),
 			errMsg: "schema.previousVersions requires the MultiVersionSchema feature gate to be enabled",
 		},
 		{
 			name:   "previous version equal to the hub is rejected",
 			gateOn: true,
-			rgd:    versionedRGD("v1beta1", nil, previousVersion("v1beta1", specRaw, "")),
+			rgd:    versionedRGD("v1beta1", nil, previousVersion("v1beta1", specRaw)),
 			errMsg: "must differ from schema.apiVersion",
 		},
 		{
 			name:   "previous version outranking the hub is rejected",
 			gateOn: true,
-			rgd:    versionedRGD("v1alpha1", nil, previousVersion("v1beta1", specRaw, "")),
+			rgd:    versionedRGD("v1alpha1", nil, previousVersion("v1beta1", specRaw)),
 			errMsg: "must have lower priority than schema.apiVersion v1alpha1",
 		},
 		{
 			name:   "duplicate previous versions are rejected",
 			gateOn: true,
 			rgd: versionedRGD("v1beta1", nil,
-				previousVersion("v1alpha1", specRaw, ""),
-				previousVersion("v1alpha1", specRaw, ""),
+				previousVersion("v1alpha1", specRaw),
+				previousVersion("v1alpha1", specRaw),
 			),
 			errMsg: "is declared more than once",
 		},
 		{
-			name:   "previous version status with an expression is rejected",
-			gateOn: true,
-			rgd: versionedRGD("v1beta1", nil,
-				previousVersion("v1alpha1", specRaw, `{"name":"${config.metadata.name}"}`)),
-			errMsg: "must declare types, not expressions",
-		},
-		{
-			name:   "previous version status with an unterminated expression is rejected",
-			gateOn: true,
-			rgd: versionedRGD("v1beta1", nil,
-				previousVersion("v1alpha1", specRaw, `{"name":"${config.metadata.name"}`)),
-			errMsg: "must declare types, not expressions",
-		},
-		{
-			name:   "previous version status with an expression in a nested list is rejected",
-			gateOn: true,
-			rgd: versionedRGD("v1beta1", nil,
-				previousVersion("v1alpha1", specRaw, `{"nested":{"names":["prefix-${config.metadata.name}"]}}`)),
-			errMsg: "must declare types, not expressions",
-		},
-		{
 			name:   "valid previous version yields a two-version CRD",
 			gateOn: true,
-			rgd: versionedRGD("v1beta1", nil,
-				previousVersion("v1alpha1", `{"name":"string"}`, `{"phase":"string"}`)),
+			rgd:    versionedRGD("v1beta1", nil, previousVersion("v1alpha1", specRaw)),
 			validate: func(t *testing.T, g *Graph) {
 				require.NotNil(t, g.CRD)
 				require.Len(t, g.CRD.Spec.Versions, 2)
@@ -135,8 +109,9 @@ func TestGraphBuilderPreviousVersions(t *testing.T) {
 
 				spokeSpec := g.CRD.Spec.Versions[1].Schema.OpenAPIV3Schema.Properties["spec"]
 				assert.Contains(t, spokeSpec.Properties, "name")
-				spokeStatus := g.CRD.Spec.Versions[1].Schema.OpenAPIV3Schema.Properties["status"]
-				assert.Contains(t, spokeStatus.Properties, "phase")
+				assert.Equal(t,
+					g.CRD.Spec.Versions[0].Schema.OpenAPIV3Schema.Properties["status"],
+					g.CRD.Spec.Versions[1].Schema.OpenAPIV3Schema.Properties["status"])
 			},
 		},
 	}
@@ -292,7 +267,7 @@ func TestGraphBuilderPreviousVersionDeprecationWarning(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			previous := previousVersion("v1alpha1", `{"name":"string"}`, "")
+			previous := previousVersion("v1alpha1", `{"name":"string"}`)
 			previous.Deprecated = tt.deprecated
 			previous.DeprecationWarning = tt.warning
 
@@ -305,13 +280,4 @@ func TestGraphBuilderPreviousVersionDeprecationWarning(t *testing.T) {
 			assert.ErrorContains(t, err, tt.errMsg)
 		})
 	}
-}
-
-func TestGraphBuilderReservedStatusFieldsInPreviousVersions(t *testing.T) {
-	featuregatetesting.SetFeatureGateDuringTest(t, features.FeatureGate, features.MultiVersionSchema, true)
-	featuregatetesting.SetFeatureGateDuringTest(t, features.FeatureGate, features.GraphRevisionPinning, true)
-
-	rgd := versionedRGD("v1beta1", nil, previousVersion("v1alpha1", `{"name":"string"}`, `{"graphRevision":"string"}`))
-	_, err := newUnitTestBuilder().NewResourceGraphDefinition(rgd, defaultRGDConfig)
-	require.ErrorContains(t, err, `schema.previousVersions[v1alpha1]: schema.status field "graphRevision" is reserved by kro`)
 }

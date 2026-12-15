@@ -135,13 +135,12 @@ func newCRDVersion(name string, schema *extv1.JSONSchemaProps, rgSchema *v1alpha
 // and switches conversion to None, under which the API server serves the
 // stored object verbatim under every version.
 //
-// status may be nil, which leaves an empty placeholder that SetCRDStatus
-// later fills with the hub's inferred status schema.
+// The status is an empty placeholder that SetCRDStatus later fills with the
+// hub's inferred status schema.
 func AppendSpokeVersion(
 	crd *extv1.CustomResourceDefinition,
 	previous v1alpha1.PreviousSchemaVersion,
 	spec extv1.JSONSchemaProps,
-	status *extv1.JSONSchemaProps,
 	rgSchema *v1alpha1.Schema,
 ) error {
 	if len(crd.Spec.Versions) == 0 {
@@ -166,19 +165,7 @@ func AppendSpokeVersion(
 		}
 	}
 
-	statusSchema := extv1.JSONSchemaProps{Type: "object"}
-	if status != nil {
-		statusSchema = *status
-		applyDefaultStatusFields(&statusSchema, true)
-	}
-
-	versionSchema := newCRDSchema(spec, statusSchema, false, nameSchema)
-	if status == nil {
-		// Leave an empty placeholder (not even the kro-owned status fields) so
-		// SetCRDStatus can tell it apart from a declared status and fill it
-		// with the hub's inferred schema.
-		versionSchema.Properties["status"] = extv1.JSONSchemaProps{Type: "object"}
-	}
+	versionSchema := newCRDSchema(spec, extv1.JSONSchemaProps{Type: "object"}, false, nameSchema)
 
 	version := newCRDVersion(previous.APIVersion, versionSchema, rgSchema, false)
 	version.Served = previous.Served == nil || *previous.Served
@@ -247,9 +234,8 @@ func newCRDAdditionalPrinterColumns(additionalPrinterColumns []extv1.CustomResou
 // This allows synthesizing a CRD early (with empty status) and updating it later
 // after the status schema has been inferred from CEL expressions.
 //
-// The hub version is Versions[0]. Previous versions that declared their own
-// status keep it; those left as an empty placeholder inherit the hub's
-// inferred status, since with conversion None they serve the same object.
+// The hub version is Versions[0]. Previous versions inherit the hub's inferred
+// status, since with conversion None they serve the same object.
 func SetCRDStatus(crd *extv1.CustomResourceDefinition, status extv1.JSONSchemaProps, statusFieldsOverride bool) {
 	applyDefaultStatusFields(&status, statusFieldsOverride)
 
@@ -260,10 +246,6 @@ func SetCRDStatus(crd *extv1.CustomResourceDefinition, status extv1.JSONSchemaPr
 	for i := 1; i < len(crd.Spec.Versions); i++ {
 		schema := crd.Spec.Versions[i].Schema
 		if schema == nil || schema.OpenAPIV3Schema == nil {
-			continue
-		}
-		declared, ok := schema.OpenAPIV3Schema.Properties["status"]
-		if ok && len(declared.Properties) > 0 {
 			continue
 		}
 		schema.OpenAPIV3Schema.Properties["status"] = *status.DeepCopy()

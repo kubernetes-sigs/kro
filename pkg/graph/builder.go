@@ -249,9 +249,8 @@ func synthesizeInstanceCRD(rgd *v1alpha1.ResourceGraphDefinition) (*extv1.Custom
 
 // validatePreviousVersions checks the declared previous schema versions
 // against the hub: the feature gate must be on, each version must be distinct
-// from the hub and from its siblings, must sort below the hub in Kubernetes
-// version priority, and must declare types rather than CEL expressions in its
-// status.
+// from the hub and from its siblings, and must sort below the hub in
+// Kubernetes version priority.
 func validatePreviousVersions(rgSchema *v1alpha1.Schema) error {
 	if len(rgSchema.PreviousVersions) == 0 {
 		return nil
@@ -273,13 +272,6 @@ func validatePreviousVersions(rgSchema *v1alpha1.Schema) error {
 		if version.CompareKubeAwareVersionStrings(previous.APIVersion, rgSchema.APIVersion) >= 0 {
 			return fmt.Errorf("schema.previousVersions[%s] must have lower priority than schema.apiVersion %s",
 				previous.APIVersion, rgSchema.APIVersion)
-		}
-		if containsCELExpression(previous.Status.Raw) {
-			return fmt.Errorf("schema.previousVersions[%s].status must declare types, not expressions; omit it to reuse the hub status schema",
-				previous.APIVersion)
-		}
-		if err := validateReservedStatusFields(previous.Status.Raw); err != nil {
-			return fmt.Errorf("schema.previousVersions[%s]: %w", previous.APIVersion, err)
 		}
 		if err := validateDeprecationWarning(previous); err != nil {
 			return fmt.Errorf("schema.previousVersions[%s].deprecationWarning %w", previous.APIVersion, err)
@@ -303,20 +295,6 @@ func validateDeprecationWarning(previous v1alpha1.PreviousSchemaVersion) error {
 	return nil
 }
 
-// containsCELExpression reports whether any string leaf of a SimpleSchema
-// document embeds a CEL expression. A malformed one counts: it is not a type.
-func containsCELExpression(raw []byte) bool {
-	if len(raw) == 0 {
-		return false
-	}
-	document := map[string]any{}
-	if err := yaml.Unmarshal(raw, &document); err != nil {
-		return false
-	}
-	expressions, _, err := parser.ParseSchemalessResource(document)
-	return err != nil || len(expressions) > 0
-}
-
 // appendPreviousVersions adds every declared previous version to the
 // synthesized CRD, in declaration order, right after the hub version.
 func appendPreviousVersions(instanceCRD *extv1.CustomResourceDefinition, rgSchema *v1alpha1.Schema) error {
@@ -325,14 +303,7 @@ func appendPreviousVersions(instanceCRD *extv1.CustomResourceDefinition, rgSchem
 		if err != nil {
 			return fmt.Errorf("schema.previousVersions[%s].spec: %w", previous.APIVersion, err)
 		}
-		var statusSchema *extv1.JSONSchemaProps
-		if len(previous.Status.Raw) > 0 {
-			statusSchema, _, err = buildSpecSchema(previous.Status.Raw, previous.Types.Raw)
-			if err != nil {
-				return fmt.Errorf("schema.previousVersions[%s].status: %w", previous.APIVersion, err)
-			}
-		}
-		if err := crd.AppendSpokeVersion(instanceCRD, previous, *specSchema, statusSchema, rgSchema); err != nil {
+		if err := crd.AppendSpokeVersion(instanceCRD, previous, *specSchema, rgSchema); err != nil {
 			return fmt.Errorf("failed to synthesize instance CRD: %w", err)
 		}
 	}

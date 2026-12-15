@@ -190,8 +190,9 @@ schema:
         replicas: integer | default=1
 ```
 
-Each previous version carries its own `spec`, and optionally `types` and
-`status`; omitting `status` reuses the status schema inferred for the hub.
+Each previous version carries its own `spec`, and optionally `types`. It has no
+`status` of its own: every version serves the status schema inferred for the
+hub.
 
 kro serves every version from one stored object (CRD conversion strategy
 `None`), so a previous version's schema has to accept what the hub stores — kro

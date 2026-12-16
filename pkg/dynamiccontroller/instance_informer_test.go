@@ -16,9 +16,11 @@ package dynamiccontroller
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -34,6 +36,7 @@ import (
 
 	"github.com/kubernetes-sigs/kro/api/v1alpha1"
 	"github.com/kubernetes-sigs/kro/pkg/features"
+	"github.com/kubernetes-sigs/kro/pkg/metrics"
 	kwatch "github.com/kubernetes-sigs/kro/pkg/watch"
 )
 
@@ -353,6 +356,26 @@ func TestEnqueueFromInformer_GraphRevisionPinChange(t *testing.T) {
 			dc := NewDynamicController(noopLogger(), testConfig(), client, dynamicfake.NewSimpleDynamicClient(runtime.NewScheme()), mapper)
 			dc.enqueueFromInformer(testInstanceGVR, makeObj(tt.oldPin), makeObj(tt.newPin), kwatch.EventUpdate)
 			assert.Equal(t, tt.expectQueue, dc.queue.Len())
+		})
+	}
+}
+
+// With pinning on, parents run on their own manager; the gauge counts both.
+func TestWatchCountIncludesParentInformers(t *testing.T) {
+	for _, pinning := range []bool{false, true} {
+		t.Run(fmt.Sprintf("pinning=%t", pinning), func(t *testing.T) {
+			featuregatetesting.SetFeatureGateDuringTest(t, features.FeatureGate, features.GraphRevisionPinning, pinning)
+			metrics.DynWatchCount.Set(0)
+
+			dc := newPinningController(t, newTestInstance("default", "a", nil, nil))
+			registerNoopHandler(t, dc)
+			assert.Equal(t, 1.0, testutil.ToFloat64(metrics.DynWatchCount), "the parent informer")
+
+			dc.watches.EnsureWatch(testDeployGVR, "child")
+			assert.Equal(t, 2.0, testutil.ToFloat64(metrics.DynWatchCount), "plus one child informer")
+
+			require.NoError(t, dc.Deregister(t.Context(), testInstanceGVR))
+			assert.Equal(t, 1.0, testutil.ToFloat64(metrics.DynWatchCount), "the child informer is left")
 		})
 	}
 }

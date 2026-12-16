@@ -82,6 +82,11 @@ func versionedCRD(versions ...v1.CustomResourceDefinitionVersion) *v1.CustomReso
 	return crd
 }
 
+func withStatus(version v1.CustomResourceDefinitionVersion, props map[string]v1.JSONSchemaProps) v1.CustomResourceDefinitionVersion {
+	version.Schema.OpenAPIV3Schema.Properties["status"] = v1.JSONSchemaProps{Type: "object", Properties: props}
+	return version
+}
+
 func withStoredVersions(crd *v1.CustomResourceDefinition, stored ...string) *v1.CustomResourceDefinition {
 	crd.Status.StoredVersions = stored
 	return crd
@@ -363,6 +368,43 @@ func TestEnsureNamesTheSameVersionOnEveryCall(t *testing.T) {
 				err := wrapper.Ensure(context.Background(), *tt.desired.DeepCopy(), tt.opts)
 				require.ErrorContains(t, err, tt.wantErr)
 			}
+		})
+	}
+}
+
+// Turning GraphRevisionPinning off drops the two fields kro injected from every
+// version; an author's own field of the same name is still protected.
+func TestEnsureRevisionStatusFieldRemoval(t *testing.T) {
+	injected := v1.JSONSchemaProps{Type: "integer", Format: "int64"}
+	gateOn := map[string]v1.JSONSchemaProps{"state": {Type: "string"}, "graphRevision": injected, "targetGraphRevision": injected}
+	gateOff := map[string]v1.JSONSchemaProps{"state": {Type: "string"}}
+	authored := map[string]v1.JSONSchemaProps{"state": {Type: "string"}, "graphRevision": {Type: "integer"}}
+
+	tests := []struct {
+		name    string
+		before  map[string]v1.JSONSchemaProps
+		wantErr string
+	}{
+		{name: "fields injected by kro may go", before: gateOn},
+		{name: "an author field of the same name may not", before: authored, wantErr: "Property graphRevision was removed"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			existing := versionedCRD(withStatus(hubVersion("name"), tt.before), withStatus(spokeVersion("name"), tt.before))
+			desired := versionedCRD(withStatus(hubVersion("name"), gateOff), withStatus(spokeVersion("name"), gateOff))
+			wrapper := newTestCRDWrapper(existing)
+
+			err := wrapper.Ensure(context.Background(), *desired, EnsureOptions{MultiVersion: true})
+
+			got, getErr := wrapper.Get(context.Background(), existing.Name)
+			require.NoError(t, getErr)
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				assert.Equal(t, existing.Spec.Versions, got.Spec.Versions)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, desired.Spec.Versions, got.Spec.Versions)
 		})
 	}
 }

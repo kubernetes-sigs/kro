@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	v1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
@@ -35,6 +36,7 @@ import (
 	"k8s.io/client-go/util/retry"
 	logr "sigs.k8s.io/controller-runtime/pkg/log"
 
+	graphcrd "github.com/kubernetes-sigs/kro/pkg/graph/crd"
 	crdcompat "github.com/kubernetes-sigs/kro/pkg/graph/crd/compat"
 	"github.com/kubernetes-sigs/kro/pkg/metadata"
 )
@@ -229,6 +231,7 @@ func (w *CRDWrapper) Ensure(ctx context.Context, desired v1.CustomResourceDefini
 	if err != nil {
 		return fmt.Errorf("failed to check schema compatibility: %w", err)
 	}
+	allowRevisionFieldRemoval(report, existing)
 
 	if err := checkRetiredVersions(existing, desired, report, opts); err != nil {
 		return err
@@ -287,6 +290,26 @@ func (w *CRDWrapper) Ensure(ctx context.Context, desired v1.CustomResourceDefini
 	}
 
 	return w.waitForReady(ctx, desired.Name)
+}
+
+// allowRevisionFieldRemoval this guard exists to prevent people turning the gate off and killing ALL
+// RGDs with that move. We make status as a non-breaking change to offer a rollback.
+func allowRevisionFieldRemoval(report *crdcompat.VersionsReport, existing *v1.CustomResourceDefinition) {
+	for _, version := range existing.Spec.Versions {
+		versionReport, ok := report.Versions[version.Name]
+		if !ok {
+			continue
+		}
+		status := version.Schema.OpenAPIV3Schema.Properties["status"].Properties
+		versionReport.BreakingChanges = slices.DeleteFunc(versionReport.BreakingChanges, func(change crdcompat.Change) bool {
+			name, isStatusField := strings.CutPrefix(change.Path, ".properties.status.properties.")
+			if !isStatusField || change.ChangeType != crdcompat.PropertyRemoved || !graphcrd.IsRevisionStatusField(name, status[name]) {
+				return false
+			}
+			versionReport.AddNonBreakingChange(change.Path, change.ChangeType, change.OldValue, change.NewValue)
+			return true
+		})
+	}
 }
 
 // checkSpokesServeStorage rejects a desired CRD whose non-storage versions

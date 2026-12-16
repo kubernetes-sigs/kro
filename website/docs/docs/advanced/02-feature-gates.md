@@ -188,12 +188,9 @@ instances would silently pick it up.
 :::warning Disabling the gate
 
 With the gate off kro no longer adds `graphRevision` and `targetGraphRevision`
-to the instance CRD. For an RGD that was served with the gate on, that is a
-breaking schema change: its CRD update is rejected with `breaking changes
-detected` until the RGD carries the
-[`kro.run/allow-breaking-changes`](../concepts/rgd/01-overview.md#breaking-changes)
-annotation. An RGD that sets `spec.rollout` is rejected, pins are ignored, and
-every instance follows the latest revision again.
+to the instance CRD, and removes them from the CRD of an RGD that was served
+with the gate on. An RGD that sets `spec.rollout` is rejected, pins are ignored,
+and every instance follows the latest revision again.
 
 :::
 

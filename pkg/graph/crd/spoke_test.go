@@ -192,6 +192,9 @@ func TestSetCRDStatusGraphRevisionFields(t *testing.T) {
 					require.True(t, ok, "%s is missing %s", version.Name, field)
 					assert.Equal(t, "integer", props.Type)
 					assert.Equal(t, "int64", props.Format)
+					assert.True(t, IsRevisionStatusField(field, props))
+					assert.False(t, IsRevisionStatusField(field, extv1.JSONSchemaProps{Type: "integer"}), "an author's inferred integer")
+					assert.False(t, IsRevisionStatusField("endpoint", props))
 				}
 			}
 		})

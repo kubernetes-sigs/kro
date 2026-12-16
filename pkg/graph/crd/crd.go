@@ -16,6 +16,7 @@ package crd
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 
 	extv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
@@ -277,4 +278,12 @@ func applyDefaultStatusFields(status *extv1.JSONSchemaProps, statusFieldsOverrid
 		status.Properties["graphRevision"] = defaultGraphRevisionType
 		status.Properties["targetGraphRevision"] = defaultGraphRevisionType
 	}
+}
+
+// IsRevisionStatusField determines if the property is the one injected by kro is revision pinning is set.
+func IsRevisionStatusField(name string, schema extv1.JSONSchemaProps) bool {
+	if name != "graphRevision" && name != "targetGraphRevision" {
+		return false
+	}
+	return reflect.DeepEqual(schema, defaultGraphRevisionType)
 }

@@ -201,7 +201,9 @@ func NewDynamicController(
 	}
 
 	// WatchManager routes all informer events through the coordinator.
-	dc.watches = newWatchManager(kubeClient, config.ResyncPeriod, dc.routeChildEvent, logger)
+	gauge := &watchGauge{}
+	dc.watches = newWatchManager(kubeClient, config.ResyncPeriod, dc.routeChildEvent, logger,
+		dynMetricsRecorder{gauge: gauge, slot: childWatches})
 	if config.WatchSyncTimeout > 0 {
 		dc.watches.SyncTimeout = config.WatchSyncTimeout
 	}
@@ -212,15 +214,14 @@ func NewDynamicController(
 	// registered in Register, never through the coordinator.
 	dc.parents = dc.watches
 	if features.FeatureGate.Enabled(features.GraphRevisionPinning) && dynamicClient != nil {
-		parents := kwatch.NewManager(kubeClient, config.ResyncPeriod, func(kwatch.Event) {}, logger)
+		parents := newWatchManager(kubeClient, config.ResyncPeriod, func(kwatch.Event) {}, logger,
+			dynMetricsRecorder{gauge: gauge, slot: parentWatches})
 		parents.SetInformerFactory(func(gvr schema.GroupVersionResource) cache.SharedIndexInformer {
 			return newInstanceInformer(dynamicClient, gvr, config.ResyncPeriod)
 		})
 		if config.WatchSyncTimeout > 0 {
 			parents.SyncTimeout = config.WatchSyncTimeout
 		}
-		// Metrics stay on dc.watches: both managers would otherwise write the
-		// same active-watch gauge.
 		dc.parents = parents
 	}
 
@@ -264,18 +265,46 @@ func (dc *DynamicController) routeChildEvent(event kwatch.Event) {
 // newWatchManager creates a kwatch.Manager wired to the dynamic controller's
 // Prometheus metrics. The onEvent callback is invoked for every informer event
 // across all GVRs.
-func newWatchManager(client k8smetadata.Interface, resync time.Duration, onEvent kwatch.EventHandler, log logr.Logger) *kwatch.Manager {
+func newWatchManager(
+	client k8smetadata.Interface,
+	resync time.Duration,
+	onEvent kwatch.EventHandler,
+	log logr.Logger,
+	recorder dynMetricsRecorder,
+) *kwatch.Manager {
 	wm := kwatch.NewManager(client, resync, onEvent, log)
-	wm.Metrics = dynMetricsRecorder{}
+	wm.Metrics = recorder
 	return wm
+}
+
+const (
+	childWatches = iota
+	parentWatches
+)
+
+// watchGauge adds up the informers of the child and the parent manager for the
+// one active-watch gauge; each manager only reports its own count.
+type watchGauge struct {
+	mu     sync.Mutex
+	counts [2]int
+}
+
+func (g *watchGauge) set(slot, active int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.counts[slot] = active
+	metrics.DynWatchCount.Set(float64(g.counts[childWatches] + g.counts[parentWatches]))
 }
 
 // dynMetricsRecorder forwards WatchManager observability signals to the
 // dynamic controller's Prometheus vectors in pkg/metrics.
-type dynMetricsRecorder struct{}
+type dynMetricsRecorder struct {
+	gauge *watchGauge
+	slot  int
+}
 
-func (dynMetricsRecorder) SetActiveWatches(active int) {
-	metrics.DynWatchCount.Set(float64(active))
+func (r dynMetricsRecorder) SetActiveWatches(active int) {
+	r.gauge.set(r.slot, active)
 }
 
 func (dynMetricsRecorder) ObserveInformerSync(gvr schema.GroupVersionResource, seconds float64) {

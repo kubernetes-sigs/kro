@@ -64,54 +64,29 @@ func extractExpressions(str string) ([]exprMatch, error) {
 		// nested expressions, dictionary building expressions, and string literals
 		bracketCount := 1
 		endIdx := startIdx + len(exprStart)
-		inStringLiteral := false
-		var quoteChar byte // the opening quote of the current literal ('\'' or '"')
-		escapeNext := false
 
 		for endIdx < len(str) {
 			c := str[endIdx]
 
-			// Handle escape sequences inside string literals
-			if escapeNext {
-				escapeNext = false
-				endIdx++
+			// A string literal is skipped whole: braces, quotes of the other
+			// kind and "${" inside it are ordinary text.
+			if c == '"' || c == '\'' {
+				endIdx = skipStringLiteral(str, endIdx)
 				continue
 			}
 
-			// Check for escape character inside string literals
-			if inStringLiteral && c == '\\' {
-				escapeNext = true
-				endIdx++
-				continue
-			}
-
-			// Handle string literal boundaries. CEL allows both single- and
-			// double-quoted string literals; a quote of the other kind inside
-			// a literal is ordinary text, so we only close on the same quote
-			// character that opened the literal.
-			if inStringLiteral {
-				if c == quoteChar {
-					inStringLiteral = false
-					quoteChar = 0
+			if c == '{' {
+				bracketCount++
+			} else if c == '}' {
+				bracketCount--
+				if bracketCount == 0 {
+					break
 				}
-			} else if c == '"' || c == '\'' {
-				inStringLiteral = true
-				quoteChar = c
-			} else {
-				// Only count braces when not inside a string literal
-				if c == '{' {
-					bracketCount++
-				} else if c == '}' {
-					bracketCount--
-					if bracketCount == 0 {
-						break
-					}
-				} else if endIdx+1 < len(str) && str[endIdx:endIdx+2] == "${" {
-					// Allow nested expressions, but only if they are escaped
-					// with quotes (single or double).
-					if prev := str[endIdx-1]; prev != '"' && prev != '\'' {
-						return nil, ErrNestedExpression
-					}
+			} else if endIdx+1 < len(str) && str[endIdx:endIdx+2] == "${" {
+				// Allow nested expressions, but only if they are escaped
+				// with quotes (single or double).
+				if prev := str[endIdx-1]; prev != '"' && prev != '\'' {
+					return nil, ErrNestedExpression
 				}
 			}
 			endIdx++
@@ -145,4 +120,27 @@ func IsStandaloneExpression(str string) (bool, error) {
 	}
 
 	return len(matches) == 1 && matches[0].start == 0 && matches[0].end == len(str), nil
+}
+
+// skipStringLiteral returns the index just past the CEL string literal that
+// opens at str[open], or len(str) if the literal never closes.
+func skipStringLiteral(str string, open int) int {
+	delim := str[open : open+1]
+	if triple := strings.Repeat(delim, 3); strings.HasPrefix(str[open:], triple) {
+		delim = triple
+	}
+	// In valid CEL an r or R right before a quote is always the raw prefix,
+	// and a raw literal has no escapes.
+	raw := open > 0 && (str[open-1] == 'r' || str[open-1] == 'R')
+
+	for i := open + len(delim); i < len(str); i++ {
+		if str[i] == '\\' && !raw {
+			i++
+			continue
+		}
+		if strings.HasPrefix(str[i:], delim) {
+			return i + len(delim)
+		}
+	}
+	return len(str)
 }

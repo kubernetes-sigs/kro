@@ -198,6 +198,78 @@ func TestExtractExpressions(t *testing.T) {
 			input: "${'a \" b'}",
 			want:  []exprMatch{{expr: "'a \" b'", start: 0, end: 10}},
 		},
+		{
+			// CEL also has triple-quoted and raw (r/R prefix) literals. Raw ones
+			// have no escapes, so a backslash before the closing quote is text.
+			name:  "Raw triple-quoted literal with nested quotes and an apostrophe",
+			input: `${r"""if (!x) { throw "the platform team's list is empty"; }"""}`,
+			want:  []exprMatch{{expr: `r"""if (!x) { throw "the platform team's list is empty"; }"""`, start: 0, end: 64}},
+		},
+		{
+			name:  "Triple-quoted literal with unbalanced braces between nested quotes",
+			input: `${"""a "}" b "{" c"""}`,
+			want:  []exprMatch{{expr: `"""a "}" b "{" c"""`, start: 0, end: 22}},
+		},
+		{
+			name:  "Triple-quoted literal with an odd number of nested quotes",
+			input: `${"""say "hi"""}`,
+			want:  []exprMatch{{expr: `"""say "hi"""`, start: 0, end: 16}},
+		},
+		{
+			name:  "Triple single-quoted literal",
+			input: `${'''it's "}" fine'''}`,
+			want:  []exprMatch{{expr: `'''it's "}" fine'''`, start: 0, end: 22}},
+		},
+		{
+			name:  "Triple-quoted literal with an escaped quote before the end",
+			input: `${"""a\""""}`,
+			want:  []exprMatch{{expr: `"""a\""""`, start: 0, end: 12}},
+		},
+		{
+			name:  "Triple-quoted literal containing ${ is not a nested expression",
+			input: `${"""${inner}"""}`,
+			want:  []exprMatch{{expr: `"""${inner}"""`, start: 0, end: 17}},
+		},
+		{
+			name:  "Backslash is not an escape in a raw literal",
+			input: `${r"C:\" + name}`,
+			want:  []exprMatch{{expr: `r"C:\" + name`, start: 0, end: 16}},
+		},
+		{
+			name:  "Backslash is not an escape in a raw single-quoted literal",
+			input: `${R'\' + name}`,
+			want:  []exprMatch{{expr: `R'\' + name`, start: 0, end: 14}},
+		},
+		{
+			name:  "Backslash is not an escape in a raw bytes literal",
+			input: `${br"\"}`,
+			want:  []exprMatch{{expr: `br"\"`, start: 0, end: 8}},
+		},
+		{
+			name:  "Backslash is an escape in a bytes literal",
+			input: `${b"\"}"}`,
+			want:  []exprMatch{{expr: `b"\"}"`, start: 0, end: 9}},
+		},
+		{
+			name:  "Expression after a raw triple-quoted literal",
+			input: `${r"""a "}" b"""}-${other}`,
+			want: []exprMatch{
+				{expr: `r"""a "}" b"""`, start: 0, end: 17},
+				{expr: "other", start: 18, end: 26},
+			},
+		},
+		{
+			name:    "Unterminated triple-quoted literal",
+			input:   `${"""abc"}`,
+			want:    nil,
+			wantErr: true,
+		},
+		{
+			name:    "Unterminated raw literal",
+			input:   `${r"abc}`,
+			want:    nil,
+			wantErr: true,
+		},
 	}
 
 	for _, tt := range tests {

@@ -34,7 +34,8 @@ import (
 //   - float literal            → {type: number}
 //   - string literal           → {type: string}
 //   - string containing `${`   → empty schema (dyn — runtime decides)
-//   - map                      → {type: object, properties: { recurse }}
+//   - top-level / heterogeneous map → {type: object, properties: { recurse }}
+//   - nested homogeneous map   → {type: object, additionalProperties: { infer }}
 //   - array                    → {type: array, items: { infer from first }}
 //   - empty array              → {type: array} (items unspecified)
 //   - nil / other              → empty schema (dyn)
@@ -43,7 +44,14 @@ import (
 // as DynType, which is what we want for fields whose runtime type we
 // can't know statically.
 func inferDefSchema(payload map[string]any) *spec.Schema {
-	return inferSchemaFromValue(payload)
+	props := make(map[string]spec.Schema, len(payload))
+	for k, child := range payload {
+		props[k] = *inferSchemaFromValue(child)
+	}
+	return &spec.Schema{SchemaProps: spec.SchemaProps{
+		Type:       []string{"object"},
+		Properties: props,
+	}}
 }
 
 func inferSchemaFromValue(v any) *spec.Schema {
@@ -63,6 +71,33 @@ func inferSchemaFromValue(v any) *spec.Schema {
 		}
 		return scalar("string")
 	case map[string]any:
+		// A nested map whose values all share the same inferred schema is
+		// represented with additionalProperties so CEL types it as map(string, T)
+		// and map operations such as merge() type-check.
+		if len(val) > 0 {
+			var valueSchema *spec.Schema
+			homogeneous := true
+			for _, child := range val {
+				childSchema := inferSchemaFromValue(child)
+				if valueSchema == nil {
+					valueSchema = childSchema
+					continue
+				}
+				if !schemasEqual(valueSchema, childSchema) {
+					homogeneous = false
+					break
+				}
+			}
+			if homogeneous {
+				return &spec.Schema{SchemaProps: spec.SchemaProps{
+					Type: []string{"object"},
+					AdditionalProperties: &spec.SchemaOrBool{
+						Allows: true,
+						Schema: valueSchema,
+					},
+				}}
+			}
+		}
 		props := make(map[string]spec.Schema, len(val))
 		for k, child := range val {
 			props[k] = *inferSchemaFromValue(child)
@@ -136,6 +171,17 @@ func schemasEqual(a, b *spec.Schema) bool {
 	for k, propA := range a.Properties {
 		propB, ok := b.Properties[k]
 		if !ok || !schemasEqual(&propA, &propB) {
+			return false
+		}
+	}
+	if (a.AdditionalProperties == nil) != (b.AdditionalProperties == nil) {
+		return false
+	}
+	if a.AdditionalProperties != nil && b.AdditionalProperties != nil {
+		if a.AdditionalProperties.Allows != b.AdditionalProperties.Allows {
+			return false
+		}
+		if !schemasEqual(a.AdditionalProperties.Schema, b.AdditionalProperties.Schema) {
 			return false
 		}
 	}

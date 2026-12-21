@@ -20,7 +20,7 @@ Because of [Deferred Schema Resolution](./deferred-schema-resolution.md), this h
 This proposal does not solve it. `kro preview` and `kro diff` are deferred, see [Future Work](#future-work).
 
 **Installing Kro**
-Helm charts offer limited capabilities in terms of upgrading CRDs and distribution. A CLI which has `kro install` alleviates
+Helm charts offer limited capabilities in terms of upgrading CRDs and distribution. A CLI which has `kro system install` alleviates
 this problem and gives full control over how Kro gets into a cluster and what happens to it once it's there.
 
 ## Proposal
@@ -36,8 +36,8 @@ Expand the existing `kro` CLI in `cmd/kro/`. Published as part of kro releases v
 | `kro validate rgd`      | Validate an RGD file                           | Existing, becomes offline by default |
 | `kro validate instance` | Validate an RGD and instance together          | New                          |
 | `kro fmt`               | Normalize RGD and Graph YAML formatting        | New                          |
-| `kro install`           | Install and upgrade kro in an existing cluster | New                          |
-| `kro check`             | Preflight and report an existing install       | New                          |
+| `kro system install`    | Install and upgrade kro in an existing cluster | New                          |
+| `kro system check`      | Preflight and report an existing install       | New                          |
 | `kro generate crd`      | Generate CRD from an RGD                       | Existing                     |
 | `kro generate instance` | Generate sample instance from an RGD           | Existing                     |
 | `kro generate diagram`  | Generate HTML dependency graph                 | Existing                     |
@@ -112,9 +112,15 @@ kro fmt . -r      # recurse into subfolders
 
 #### Install
 
-`kro install` installs and upgrades the kro controller and CRDs in an existing cluster.
+`kro system install` installs and upgrades the kro controller and CRDs in an existing cluster.
 The UX follows `flux install`. One command where a re-run upgrades in-place and a small
 set of flags. Install as a verb makes more sense than bootstrap.
+
+**The `system` namespace.** Commands that manage the kro installation itself live under
+`kro system`: `install` and `check`. Top-level `kro install` stays free for package operations,
+installing RGDs and Graphs from an OCI registry (see [Future Work](#future-work)). Users will
+run those more often than they install kro itself. `kro system check` also reports the
+installed version, so there is no separate `check-version` command.
 
 The plain helm install with the chart is missing a number of features that are required
 in today's cluster management world: discovery, preflight checks, sensible opinionated
@@ -135,7 +141,7 @@ defaults and above all, a working, trustable *upgrade* flow.
 
 ##### Decision: fetch the rendered manifests from the release
 
-`kro install` downloads the rendered manifests from the GitHub release matching its own
+`kro system install` downloads the rendered manifests from the GitHub release matching its own
 version and applies them directly. Releases already publish them as assets
 (`manifests/rendered/kro-*.yaml` in `.github/workflows/github-release.yaml`), so publishing them
 needs no new release workflow. It does not link the Helm SDK to avoid go mod bloat and not be just a plain Helm wrapper.
@@ -178,7 +184,7 @@ Library consumers import the root module, and the fold adds the CLI's dependenci
 The Helm SDK was considered and rejected:
 
 - **It adds nothing over `helm install`.** Helm is not in `go.mod`. Linking the SDK for template rendering plus
-  `--set` passthrough would make `kro install` a reimplementation of
+  `--set` passthrough would make `kro system install` a reimplementation of
   `helm install kro oci://<repo>/kro --version vX.Y.Z`. The only advantage would be not
   needing the helm binary on PATH.
 - **The cost is disproportionate.** The chart loader, registry client, ORAS, and a second
@@ -196,7 +202,7 @@ run against a newer install would be a downgrade, which install refuses without 
 
 ##### Upgrade
 
-Re-running `kro install` against a cluster that already has kro is an upgrade. There is
+Re-running `kro system install` against a cluster that already has kro is an upgrade. There is
 no separate verb. kro is one component, so there is nothing for an upgrade planner to
 schedule.
 
@@ -246,7 +252,7 @@ images carry no version tag. Downgrades are only considered through a force flag
 ##### Flags
 
 `flux install` offers `--registry`, `--image-pull-secret`, `--toleration-keys` and more because
-it renders its manifests in the binary. `kro install` applies pre-rendered manifests and has no
+it renders its manifests in the binary. `kro system install` applies pre-rendered manifests and has no
 `--set` passthrough. Each flag is therefore a typed patch on one known field of a rendered
 object, applied before server-side apply. `--export` prints the patched result.
 
@@ -264,16 +270,16 @@ object, applied before server-side apply. `--export` prints the patched result.
 ##### Sketch
 
 ```bash
-kro install                               # install or upgrade, current kubecontext
-kro install --variant <name>              # named variant from manifests/variants.yaml
-kro install --manifests ./kro.yaml        # local rendered manifests, no download
-kro install --registry mirror.local/kro   # pull the controller image from a mirror
-kro install --image-pull-secret regcred   # pull secret for a private registry
-kro install --export                      # render to stdout, apply nothing
-kro install --dry-run                     # server-side dry run, applies nothing
-kro install --force-conflicts             # take ownership of conflicted fields
-kro install --force                       # take over a Helm-managed install
-kro check                                 # preflight: API version, RBAC, existing install
+kro system install                               # install or upgrade, current kubecontext
+kro system install --variant <name>              # named variant from manifests/variants.yaml
+kro system install --manifests ./kro.yaml        # local rendered manifests, no download
+kro system install --registry mirror.local/kro   # pull the controller image from a mirror
+kro system install --image-pull-secret regcred   # pull secret for a private registry
+kro system install --export                      # render to stdout, apply nothing
+kro system install --dry-run                     # server-side dry run, applies nothing
+kro system install --force-conflicts             # take ownership of conflicted fields
+kro system install --force                       # take over a Helm-managed install
+kro system check                                 # preflight: API version, RBAC, existing install
 ```
 
 ##### Open questions
@@ -282,7 +288,7 @@ kro check                                 # preflight: API version, RBAC, existi
    to have none today. Confirm before designing around it.
 2. Should upgrade run a kro-specific precheck, validating existing RGDs against the
    incoming controller's schema before swapping the Deployment?
-3. Should `kro check` be its own command, or a `kro install --pre` flag like `flux check --pre`?
+3. Should `kro system check` be its own command, or a `kro system install --pre` flag like `flux check --pre`?
 4. Is `--force` also the downgrade override, or does downgrade get its own flag?
 
 Uninstall is out of scope, see [Not In Scope](#not-in-scope).
@@ -295,8 +301,8 @@ Uninstall is out of scope, see [Not In Scope](#not-in-scope).
 | `validate instance` | No                                      |
 | `fmt`               | No                                      |
 | `generate *`        | Yes (existing behavior)                 |
-| `install`           | Yes (No with `--export`). Needs network access unless `--manifests` is set |
-| `check`             | Yes                                     |
+| `system install`    | Yes (No with `--export`). Needs network access unless `--manifests` is set |
+| `system check`      | Yes                                     |
 
 ## Other solutions considered
 
@@ -318,17 +324,17 @@ apply, a cluster and a connection. It's cumbersome just to be informed that a CE
 
 ## Backward Compatibility
 
-**`kro install` installs different RBAC than `helm install` with chart defaults.** `values.yaml`
+**`kro system install` installs different RBAC than `helm install` with chart defaults.** `values.yaml`
 ships `rbac.mode: unrestricted` (`*/*` on `*`, retained for backwards compatibility) while
 every rendered variant uses `aggregation`. Under aggregation the controller starts with no
 permission over user resources until an aggregated ClusterRole labelled
 `rbac.kro.run/aggregate-to-controller: "true"` is added.
 
-**Existing Helm installs.** `kro install` refuses to run over a Helm-managed install
+**Existing Helm installs.** `kro system install` refuses to run over a Helm-managed install
 (`app.kubernetes.io/managed-by: Helm` on the controller Deployment). Taking over silently would
 switch RBAC from `unrestricted` to `aggregation` and cut the controller's access to user resources.
 The error explains the migration: `helm uninstall kro` (Helm keeps the CRDs in `crds/`), add the
-aggregated ClusterRoles the RGDs need, then `kro install`.
+aggregated ClusterRoles the RGDs need, then `kro system install`.
 
 `--force` skips the refusal and takes over in place, like `flux install --force`. It implies
 `--force-conflicts`, since Helm's field manager owns the existing fields. The RBAC switch still
@@ -365,18 +371,18 @@ Deferred from the original draft [#1234](https://github.com/kubernetes-sigs/kro/
 | `kro lint`                              | No rule corpus yet. Revisit once real recurring problems are identified rather than guessed.                                                                                                                                         |
 | `kro diff`                              | No use case yet. If it returns, comparing `GraphRevision` objects is the likely form, not two files on disk.                                                                                                                         |
 | `kro preview`                           | Soft dependencies, collection caps, dynamic GVKs, impersonation, and pending propagation control (KREP-006). A client-side renderer cannot stay correct against a moving engine. Revisit when the engine can serve a dry run itself. |
-| OCI push/pull/install, `registry login` | Needs scoping first: what is the artifact? RGD, Graph, bundle, or RGD plus default instance. Graph is arguably the better unit.                                                                                                      |
+| OCI push/pull/install, `registry login` | Needs scoping first: what is the artifact? RGD, Graph, bundle, or RGD plus default instance. Graph is arguably the better unit. Top-level `kro install` is reserved for it, see [Install](#install).                                 |
 
 ## Testing Strategy
 
 ### Requirements
 
-Offline commands use fixtures. `install` uses envtest or kind.
+Offline commands use fixtures. `system install` uses envtest or kind.
 
 ### Test Plan
 
 Unit tests per command. Integration coverage for the authoring loop (`validate` then `fmt`)
-and the cluster loop (`check`, `install`, re-run as upgrade, prune, `--export` round trip).
+and the cluster loop (`system check`, `system install`, re-run as upgrade, prune, `--export` round trip).
 Install is a bit more complex with upgrades, but not impossible to test with a kind cluster
 and an integration suite.
 
@@ -385,6 +391,9 @@ and an integration suite.
 Reviews on [#1234](https://github.com/kubernetes-sigs/kro/pull/1234) suggested to tighten the scope.
 This revision applies those reviews. `--namespace` and the kubeconfig flags were also raised there and are
 now specified under [Global Flags](#global-flags).
+
+Review on [#1421](https://github.com/kubernetes-sigs/kro/pull/1421) moved the commands that manage
+the kro installation under `kro system`. Top-level `install` stays free for package operations.
 
 Taken over from @jlbutler and @NicholasBlaskey 2026-09. Install added in rather than split
 into its own KREP.
@@ -401,9 +410,9 @@ into its own KREP.
    Kubernetes OpenAPI schemas, and decide which versions to include.
 3. **`validate instance`** on top of (2).
 4. **`fmt`.**
-5. **`install`.** Fetch the release's `kro-*.yaml` assets, flag patches, SSA with ordering, ApplySet
+5. **`system install`.** Fetch the release's `kro-*.yaml` assets, flag patches, SSA with ordering, ApplySet
    prune via `pkg/controller/instance/applyset` (ConfigMap parent, configurable field manager),
-   version detection, Helm install detection, verification of the downloaded manifests. Plus `check`.
+   version detection, Helm install detection, verification of the downloaded manifests. Plus `system check`.
 
 ### Sequencing
 

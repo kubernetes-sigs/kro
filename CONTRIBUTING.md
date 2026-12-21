@@ -45,8 +45,8 @@ To send create a Pull Request, please:
    * We can't start meaningful review and discussion if tests are failing.
    * Feel free to update any tests that require it; often failing tests are simply related to changes in the PR.
    * If you are adding new functionality, please include tests along with your changes.
-   * This step is especially required when using agentic AI to help with the coding.
 4. Create a PR from your fork, answering any default questions in the pull request interface.
+   * If you used AI tools, say so in the description. See [AI-assisted contributions](#ai-assisted-contributions).
 5. Monitor for automated CI failures reported in the pull request, and stay involved in the conversation (followups, rebases, etc are all part of the process).
 
 GitHub provides nice documentation on [forking a repository](https://help.github.com/articles/fork-a-repo/) and [creating a pull request](https://help.github.com/articles/creating-a-pull-request/).
@@ -54,6 +54,48 @@ GitHub provides nice documentation on [forking a repository](https://help.github
 As with issues above, to keep things tidy and moving along, the maintainers may close PRs that appear to be duplicates, are incomplete and have no discussion for a period of time, or that don't follow the process in spirit.
 
 If a PR is closed, and you feel like it needs to be open, we are always open to discussion.
+
+
+## AI-assisted contributions
+
+kro follows the Kubernetes project's
+[AI Guidance](https://git.k8s.io/community/contributors/guide/contributing.md#ai-guidance).
+In short:
+
+* You may use AI tools to help write code, docs, issues and proposals. You are the author, and you
+  are responsible for every line.
+* Disclose AI assistance once, in the PR or issue description or in a comment on it. For example:
+  "This PR was written in part with the assistance of generative AI." You do not need to repeat it
+  on every comment or commit.
+* Do not credit AI tools in commits. That means no `Co-authored-by`, `Assisted-by`, `Generated-by`
+  or similar trailers naming a tool or agent, and no AI-generated commit messages. Disclosure
+  belongs in the PR, where reviewers see it. Commit history records the people accountable for the
+  change.
+* Understand your change and verify that it changes the implementation the way you intend before
+  you open the PR: read it, build it, run the tests, and test the behavior you claim. Do not leave
+  the first review of generated code to the maintainers.
+* Answer review comments yourself. Reviewers want to talk with you, not with your tool's output.
+
+What this means in kro:
+
+* **Keep it small and explained.** Large generated PRs, generated refactors, and changes without a
+  related issue or discussion will likely be closed (see [Contributing via Pull Requests](#contributing-via-pull-requests)).
+* **Show your evidence.** If the PR claims something about behavior, compatibility or upgrades,
+  say how you checked it: the commands you ran, a test that fails before the change and passes
+  after, or real output. A claim derived from reading the code is not testing.
+* **Understand it well enough to defend it.** If you cannot explain why a change is correct, or
+  the change or your replies to review are blind-authored by an agent or cut-and-pasted model
+  output, the PR or issue will likely be closed.
+
+Maintainers may close any issue, PR or proposal that does not meet this bar without a detailed
+review. Our reviewers are volunteers, and their time is the project's scarcest resource. If your
+contribution was closed and you are ready to engage directly, you are welcome to reopen the
+conversation following the guidance above.
+
+**Maintainers and reviewers.** kro maintainers and reviewers use AI tools in their work on the
+project, including code, docs, triage and review. This section is their standing disclosure, so
+their PRs and review comments do not repeat it. Everything else here applies to them in full: they
+are accountable for what they submit and approve, and they do not credit tools in commits.
 
 
 ## Development setup

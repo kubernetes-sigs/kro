@@ -220,17 +220,13 @@ func processValue(markerType MarkerType, value string) (string, error) {
 	return strings.TrimSpace(value), nil
 }
 
-// unescapeString unescapes a string that is surrounded by quotes.
-// For example `\"foo\"` becomes `foo`
+// unescapeString resolves \" and \\ in the content of a quoted marker value.
+// Any other backslash sequence is kept, so `\"a\d\"` becomes `"a\d"`.
 func unescapeString(s string) string {
-	// i heard a few of people say strings.Builder isn't the best choice for this
-	// but i don't know what is a better choice :shrung:
 	var result strings.Builder
 	escaped := false
 	for _, char := range s {
-		// If the character is escaped, write it to the buffer and reset the escaped
-		// flag. If the character is a backslash, set the escaped flag to true. Otherwise,
-		// write the character to the buffer.
+		// Only \" and \\ are escapes, any other backslash stays in the output.
 		if escaped {
 			if char != '"' && char != '\\' {
 				result.WriteRune('\\')

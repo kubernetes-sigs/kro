@@ -119,6 +119,33 @@ config: '${{"timeout": "30s", "retries": "3"}.merge(schema.spec.overrides)}'
 spec: '${{"securityContext": {"runAsNonRoot": true}}.deepMerge(schema.spec.podSpec)}'
 ```
 
+`merge` type-checks only when both sides are maps. A literal map written under a
+Graph `def` node is typed as an object, with one named field per key, so calling
+`merge` on it, or passing it to `merge`, fails when the Graph compiles with
+`found no matching overload for 'merge'`. Use `deepMerge`, which accepts
+object-typed values:
+
+```kro
+- id: meta
+  def:
+    name: vpc-dev
+    commonTags:
+      Owner: platform
+
+- id: configmap
+  template:
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: ${meta.name}
+    data:
+      # Fails to compile: meta.commonTags is an object, not a map
+      # tags: '${json.encode(meta.commonTags.merge({"Name": meta.name}))}'
+
+      # Works
+      tags: '${json.encode(meta.commonTags.deepMerge({"Name": meta.name}))}'
+```
+
 ### Index Mutation
 
 Pure list functions that return a new list without modifying the input.

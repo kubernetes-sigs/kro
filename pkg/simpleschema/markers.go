@@ -399,7 +399,11 @@ func applyDefaultMarker(schema *extv1.JSONSchemaProps, marker *Marker) error {
 		}
 		defaultValue = strconv.AppendBool(nil, val)
 	default:
+		// Arrays and objects are written to the CRD as raw JSON.
 		defaultValue = []byte(marker.Value)
+		if !json.Valid(defaultValue) {
+			return fmt.Errorf("default value must be valid JSON, got: %s", marker.Value)
+		}
 	}
 	if schema.Type != schemaTypeString {
 		defaultValue = canonicalJSON(defaultValue)

@@ -229,6 +229,24 @@ func TestApplyMarkers(t *testing.T) {
 			markers:    "default=yes",
 			wantErr:    true,
 		},
+		{
+			name:       "array with JSON default",
+			schemaType: "array",
+			markers:    `default=["a","b"]`,
+			want:       &extv1.JSONSchemaProps{Type: "array", Default: &extv1.JSON{Raw: []byte(`["a","b"]`)}},
+		},
+		{
+			name:       "array with default that is not JSON",
+			schemaType: "array",
+			markers:    "default=[a,b]",
+			wantErr:    true,
+		},
+		{
+			name:       "object with default that is not JSON",
+			schemaType: "object",
+			markers:    "default={a:b}",
+			wantErr:    true,
+		},
 		// Description marker
 		{
 			name:       "description",

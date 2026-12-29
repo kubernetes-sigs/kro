@@ -546,7 +546,7 @@ func compareValidationRules(path string, oldSchema, newSchema *v1.JSONSchemaProp
 	if equality.Semantic.DeepEqual(oldSchema.XValidations, newSchema.XValidations) {
 		return
 	}
-	if len(newSchema.XValidations) == 0 {
+	if len(newSchema.XValidations) == 0 || onlyRuleMessagesDiffer(oldSchema.XValidations, newSchema.XValidations) {
 		result.AddNonBreakingChange(
 			path+".x-kubernetes-validations",
 			ValidationRulesChanged,
@@ -562,6 +562,22 @@ func compareValidationRules(path string, oldSchema, newSchema *v1.JSONSchemaProp
 		formatSchemaFieldValue(oldSchema.XValidations),
 		formatSchemaFieldValue(newSchema.XValidations),
 	)
+}
+
+// onlyRuleMessagesDiffer ignores the difference in Message for the rules. A change in the message should not
+// result in a change in the rules if the only change is the Message.
+func onlyRuleMessagesDiffer(oldRules, newRules v1.ValidationRules) bool {
+	if len(oldRules) != len(newRules) {
+		return false
+	}
+	for i := range oldRules {
+		oldRule, newRule := oldRules[i], newRules[i]
+		oldRule.Message, newRule.Message = "", ""
+		if !equality.Semantic.DeepEqual(oldRule, newRule) {
+			return false
+		}
+	}
+	return true
 }
 
 var classifiedSchemaFields = map[string]bool{

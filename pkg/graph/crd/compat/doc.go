@@ -56,6 +56,7 @@
 //   - Relaxing additional properties
 //   - Removing a format constraint
 //   - Removing CEL validation rules
+//   - Changing only the message of a CEL validation rule
 //
 // Usage:
 //

@@ -36,7 +36,7 @@ import (
 )
 
 // TestSimple_Apply_DynamicRef exercises a ref: node whose apiVersion/kind is a
-// CEL expression (the graph.md "Dynamic GVKs" ref example). The GVR has no
+// CEL expression (the 024-graph.md "Dynamic GVKs" ref example). The GVR has no
 // compile-time value, so the read path resolves it from the rendered object's
 // concrete GVK through the live REST mapper at apply time — identical to the
 // dynamic-template apply path, but read-only. A single ref Gets one object; a

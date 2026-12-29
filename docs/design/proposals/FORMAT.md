@@ -7,7 +7,7 @@ Please use this format to make design proposals. The project will use design pro
 This is not prescriptive, but offered as high-level guidance to help normalize new proposal authoring, discussion, and review.
 
 * Fork the repo and cut a new branch to prepare for a PR.
-* Create a new directory under `design/proposals` with a descriptive for your proposal (e.g. automated-widgets).
+* Create a new file under `design/proposals` named after the KREP number and a descriptive name for your proposal (e.g. `025-automated-widgets.md`).
 * Copy this markdown file as a template into your proposal directory, remove this top section, and fill in the sections.
 ** This is not a writing contest, the important part of this process is to get your great ideas into discussion. We are not a judgemental community :heart:
 * Feel free to create an `images` directory in your new proposal directory for diagrams, screenshots, or other things you might like to use link to in your doc.

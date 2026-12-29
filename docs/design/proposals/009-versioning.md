@@ -343,4 +343,4 @@ requires listing instances from the API server.
 - #648 `apiVersion` and `group` in `spec.schema`
 - #883 Versioning and rollout of changes to ResourceGraphDefinitions
 - #1051 Earlier implementation attempt
-- [KREP-013 Graph Revisions](graph-revisions.md)
+- [KREP-013 Graph Revisions](013-graph-revisions.md)

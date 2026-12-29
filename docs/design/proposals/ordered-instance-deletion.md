@@ -83,7 +83,7 @@ are now reserved label and annotation prefixes in resource templates; defining
 either manually on an RGD child instance is now an error. RGD authors therefore cannot override the node
 identity or deletion order owned by the controller.
 
-[krep-label-migration]: https://github.com/kubernetes-sigs/kro/blob/main/docs/design/proposals/label-migration.md
+[krep-label-migration]: https://github.com/kubernetes-sigs/kro/blob/main/docs/design/proposals/015-label-migration.md
 
 #### Ordered deletion waves
 

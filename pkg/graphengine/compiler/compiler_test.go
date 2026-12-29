@@ -1124,7 +1124,7 @@ func TestCompile_DynamicGVK(t *testing.T) {
 }
 
 // TestCompile_DynamicRef covers external refs whose apiVersion or kind is a
-// CEL expression (per the graph.md "Dynamic GVKs" ref example): they compile
+// CEL expression (per the 024-graph.md "Dynamic GVKs" ref example): they compile
 // as dynamic nodes with no compile-time GVK/schema, flip Program.HasDynamicGVK,
 // and preserve the single-vs-collection distinction (metadata.name vs
 // metadata.selector) so the read path lists or gets accordingly at apply time.

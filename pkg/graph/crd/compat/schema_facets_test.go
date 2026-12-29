@@ -264,6 +264,36 @@ func TestCompareValidationRules(t *testing.T) {
 			name: "nil and empty are equivalent",
 			new:  v1.ValidationRules{},
 		},
+		{
+			name:                "message removed",
+			old:                 v1.ValidationRules{{Rule: "self.size() < 2", Message: "validation failed"}},
+			new:                 v1.ValidationRules{{Rule: "self.size() < 2"}},
+			expectedNonBreaking: 1,
+		},
+		{
+			name:                "message changed",
+			old:                 v1.ValidationRules{{Rule: "self.size() < 2", Message: "too long"}},
+			new:                 v1.ValidationRules{{Rule: "self.size() < 2", Message: "at most one item"}},
+			expectedNonBreaking: 1,
+		},
+		{
+			name:             "message and rule changed",
+			old:              v1.ValidationRules{{Rule: "self.size() < 2", Message: "too long"}},
+			new:              v1.ValidationRules{{Rule: "self.size() < 3"}},
+			expectedBreaking: 1,
+		},
+		{
+			name: "message removed and rules reordered",
+			old: v1.ValidationRules{
+				{Rule: "self.size() < 2", Message: "too long"},
+				{Rule: "self.size() > 0"},
+			},
+			new: v1.ValidationRules{
+				{Rule: "self.size() > 0"},
+				{Rule: "self.size() < 2"},
+			},
+			expectedBreaking: 1,
+		},
 	}
 
 	for _, tt := range tests {

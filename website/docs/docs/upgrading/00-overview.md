@@ -20,14 +20,18 @@ the controller:
 
 ```bash
 export KRO_VERSION=<version>
-kubectl apply --server-side -f https://raw.githubusercontent.com/kubernetes-sigs/kro/v${KRO_VERSION}/helm/crds/kro.run_resourcegraphdefinitions.yaml
-kubectl apply --server-side -f https://raw.githubusercontent.com/kubernetes-sigs/kro/v${KRO_VERSION}/helm/crds/internal.kro.run_graphrevisions.yaml
-kubectl apply --server-side -f https://raw.githubusercontent.com/kubernetes-sigs/kro/v${KRO_VERSION}/helm/crds/kro.run_graphs.yaml
+kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/kubernetes-sigs/kro/v${KRO_VERSION}/helm/crds/kro.run_resourcegraphdefinitions.yaml
+kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/kubernetes-sigs/kro/v${KRO_VERSION}/helm/crds/internal.kro.run_graphrevisions.yaml
+kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/kubernetes-sigs/kro/v${KRO_VERSION}/helm/crds/kro.run_graphs.yaml
 ```
+
+Helm owns the CRD fields it installed, so without `--force-conflicts` the apply
+fails with `conflict with "helm": .spec.versions`.
 
 The raw manifest install (`kro-core-install-manifests.yaml`) includes the CRDs,
 so `kubectl apply` of the new manifest updates them.
 
 ## Release Notes
 
+- **[v0.11.0](./02-v0.11.0.md)** - Graph revision pinning, multi-version schemas, stricter string defaults
 - **[v0.10.0](./01-v0.10.0.md)** - New `Graph` API, unified composition engine, stricter expression parsing

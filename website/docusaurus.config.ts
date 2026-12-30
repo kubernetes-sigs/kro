@@ -136,7 +136,7 @@ const config: Config = {
           includeCurrentVersion: true,
           // Latest stable release, independent of the first entry in versions.json.
           // Keep this pinned when cutting release-candidate docs.
-          lastVersion: "0.10.0",
+          lastVersion: "0.11.0",
         },
         blog: false,
         theme: {

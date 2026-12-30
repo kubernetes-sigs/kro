@@ -8,6 +8,7 @@ This is not prescriptive, but offered as high-level guidance to help normalize n
 
 * Fork the repo and cut a new branch to prepare for a PR.
 * Create a new file under `design/proposals` named after the KREP number and a descriptive name for your proposal (e.g. `025-automated-widgets.md`).
+** KREPs count up. Use the next highest unused number, counting open KREP PRs too. It will be confirmed in review.
 * Copy this markdown file as a template into your proposal directory, remove this top section, and fill in the sections.
 ** This is not a writing contest, the important part of this process is to get your great ideas into discussion. We are not a judgemental community :heart:
 * Feel free to create an `images` directory in your new proposal directory for diagrams, screenshots, or other things you might like to use link to in your doc.

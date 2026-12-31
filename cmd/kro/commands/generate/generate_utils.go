@@ -23,8 +23,8 @@ import (
 	"github.com/kubernetes-sigs/kro/cmd/kro/internal/kubeconfig"
 	"github.com/kubernetes-sigs/kro/pkg/graph"
 
-	"gopkg.in/yaml.v2"
 	"sigs.k8s.io/release-utils/version"
+	"sigs.k8s.io/yaml"
 )
 
 const cliVersionAnnotation = "kro.run/cli-version"

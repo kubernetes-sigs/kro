@@ -18,6 +18,9 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
+	extv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 
 	"github.com/kubernetes-sigs/kro/api/v1alpha1"
 	"github.com/kubernetes-sigs/kro/cmd/kro/internal/rgdfile"
@@ -57,7 +60,12 @@ func generateCRD(rgd *v1alpha1.ResourceGraphDefinition) error {
 	crd := rgdGraph.CRD
 	crd.SetAnnotations(cliVersionAnnotations())
 
-	b, err := marshalObject(crd, config.outputFormat)
+	manifest, err := crdManifest(crd)
+	if err != nil {
+		return fmt.Errorf("failed to build CRD manifest: %w", err)
+	}
+
+	b, err := marshalObject(manifest, config.outputFormat)
 	if err != nil {
 		return fmt.Errorf("failed to marshal CRD: %w", err)
 	}
@@ -65,4 +73,20 @@ func generateCRD(rgd *v1alpha1.ResourceGraphDefinition) error {
 	fmt.Println(string(b))
 
 	return nil
+}
+
+// crdManifest returns the CRD as an object that kubectl can apply: it sets
+// apiVersion and kind, and drops status and the empty creationTimestamp.
+func crdManifest(crd *extv1.CustomResourceDefinition) (map[string]interface{}, error) {
+	crd = crd.DeepCopy()
+	crd.SetGroupVersionKind(extv1.SchemeGroupVersion.WithKind("CustomResourceDefinition"))
+
+	obj, err := runtime.DefaultUnstructuredConverter.ToUnstructured(crd)
+	if err != nil {
+		return nil, err
+	}
+	unstructured.RemoveNestedField(obj, "status")
+	unstructured.RemoveNestedField(obj, "metadata", "creationTimestamp")
+
+	return obj, nil
 }

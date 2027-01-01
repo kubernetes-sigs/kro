@@ -33,7 +33,7 @@ import (
 	"github.com/kubernetes-sigs/kro/pkg/testutil/environment"
 )
 
-// Graph Dynamic Collection covers the graph.md "Dynamic GVKs" pattern: a static
+// Graph Dynamic Collection covers the 024-graph.md "Dynamic GVKs" pattern: a static
 // ref to a CRD object, a dynamic-GVK selector ref over that CRD's instances, and
 // a forEach template plus comprehensions over that schemaless collection.
 var _ = Describe("Graph Dynamic Collection", func() {

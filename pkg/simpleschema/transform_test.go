@@ -1496,3 +1496,54 @@ func sortRequiredFields(schema *extv1.JSONSchemaProps) {
 		sortRequiredFields(schema.Items.Schema)
 	}
 }
+
+// Issue #1568: minimum and maximum only constrain integer and number fields, so
+// a schema that puts them anywhere else must fail instead of building a CRD
+// with a bound the API server never checks.
+func TestNumericBoundMarkersRequireNumericFields(t *testing.T) {
+	tests := []struct {
+		name    string
+		obj     map[string]any
+		types   map[string]any
+		wantErr string
+	}{
+		{name: "integer", obj: map[string]any{"replicas": "integer | minimum=1 maximum=10"}},
+		{name: "float", obj: map[string]any{"ratio": "float | minimum=0 maximum=1"}},
+		{
+			name:  "custom integer type",
+			obj:   map[string]any{"port": "Port | minimum=1024"},
+			types: map[string]any{"Port": "integer | maximum=65535"},
+		},
+		{
+			name:    "string from the issue",
+			obj:     map[string]any{"name": "string | minimum=3 maximum=5"},
+			wantErr: "minimum marker is only valid for integer and number types, got type: string",
+		},
+		{
+			name:    "maximum on string",
+			obj:     map[string]any{"name": "string | maximum=5"},
+			wantErr: "maximum marker is only valid for integer and number types, got type: string",
+		},
+		{
+			name:    "custom string type",
+			obj:     map[string]any{"host": "Host | minimum=1"},
+			types:   map[string]any{"Host": "string"},
+			wantErr: "got type: string",
+		},
+		{
+			name:    "array",
+			obj:     map[string]any{"ports": "[]integer | maximum=3"},
+			wantErr: "got type: array",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := ToOpenAPISpec(tt.obj, tt.types)
+			if tt.wantErr == "" {
+				assert.NoError(t, err)
+				return
+			}
+			assert.ErrorContains(t, err, tt.wantErr)
+		})
+	}
+}
